@@ -1744,11 +1744,6 @@ Responde APENAS com um objeto JSON válido:
                 <span>{isLoggingIn ? 'A Validar Acesso...' : 'Entrar no Portal'}</span>
               </ReactBitsButton>
             </form>
-
-            <div className="pt-3 border-t border-[#a855f7]/20 text-center text-[11px] text-[#d8c7eb]/65">
-              Credenciais padrão: <span className="text-[#f0e1ff] font-bold">cesar</span> /{' '}
-              <span className="text-[#c084fc] font-bold">proedge2026</span>
-            </div>
           </SpotlightCard>
         </div>
       </div>
