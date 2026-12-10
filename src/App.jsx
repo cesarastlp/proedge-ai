@@ -994,10 +994,7 @@ function buildFallbackSlipAudit(slip, totalOdd, stake) {
 // MAIN WEBSITE COMPONENT
 // ============================================================================
 
-const AUTH_STORAGE_KEY = 'proedge_auth_session_v1';
-// Credenciais padrão de acesso (podes alterar ou configurar VITE_ADMIN_USER / VITE_ADMIN_PASS na Vercel)
-const DEFAULT_ADMIN_USER = 'cesar';
-const DEFAULT_ADMIN_PASS = 'proedge2026';
+const AUTH_STORAGE_KEY = 'proedge_auth_session_v2';
 
 export default function App() {
   const [authUser, setAuthUser] = useState(() => {
@@ -1042,36 +1039,39 @@ export default function App() {
   const [matchQuery, setMatchQuery] = useState('');
   const [matchContext, setMatchContext] = useState('');
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setLoginError('');
     setIsLoggingIn(true);
 
-    const expectedUser =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_USER) ||
-      DEFAULT_ADMIN_USER;
-    const expectedPass =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_PASS) ||
-      DEFAULT_ADMIN_PASS;
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: loginUsername.trim(),
+          password: loginPassword
+        })
+      });
+      const data = await res.json().catch(() => null);
 
-    window.setTimeout(() => {
-      if (
-        loginUsername.trim().toLowerCase() === expectedUser.trim().toLowerCase() &&
-        loginPassword === expectedPass
-      ) {
-        const cleanUser = loginUsername.trim();
-        setAuthUser(cleanUser);
-        setLoginPassword('');
-        try {
-          window.localStorage?.setItem(AUTH_STORAGE_KEY, cleanUser);
-        } catch {
-          // ignorar erro de storage
-        }
-      } else {
-        setLoginError('Username ou senha incorretos. Verifica os dados de acesso.');
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Username ou senha incorretos.');
       }
+
+      const authenticatedUser = data.user || loginUsername.trim();
+      setAuthUser(authenticatedUser);
+      setLoginPassword('');
+      try {
+        window.localStorage?.setItem(AUTH_STORAGE_KEY, authenticatedUser);
+      } catch {
+        // ignorar erro de storage
+      }
+    } catch (err) {
+      setLoginError(err?.message || 'Erro ao validar acesso.');
+    } finally {
       setIsLoggingIn(false);
-    }, 320);
+    }
   };
 
   const handleLogout = () => {
