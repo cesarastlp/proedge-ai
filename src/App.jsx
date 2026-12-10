@@ -1284,12 +1284,34 @@ export default function App() {
     );
 
     try {
+      // Passo 1: Pesquisa factual livre no Google Search (sem restrição de JSON) para evitar jogos inventados
+      const factualSystemPrompt = `És um verificador rigoroso de calendários desportivos oficiais.
+Data atual de referência: ${formatFullDatePT(targetDateISO)}.
+Regras absolutas:
+- Pesquisa na web os jogos OFICIAIS marcados EXATAMENTE para:
+  1) FUTEBOL: dia ${d1Full} (fuso horário WET / Lisboa / Londres).
+  2) BASQUETE (NBA / NCAA): noite de ${d1Full} e madrugada/manhã de ${d2Full} (WET).
+- NÃO inventes clássicos nem jogos de outras datas. Se uma competição não tiver jogos nesse dia, não a incluas.
+- Lista apenas jogos cujo confronto e data confirmaste nos resultados de pesquisa, indicando para cada um: Desporto, Competição, Hora WET e Confronto exato (Equipa Casa vs Equipa Fora).`;
+
+      const factualUserPrompt = `Pesquisa no Google o calendário oficial de jogos de Futebol de ${d1Full} e de Basquete (NBA e NCAA) da noite de ${d1Full} / madrugada de ${d2Full} (WET). Lista apenas os jogos reais confirmados.`;
+
+      const factualRes = await callGeminiAPI(
+        {
+          contents: [{ parts: [{ text: factualUserPrompt }] }],
+          tools: [{ google_search: {} }],
+          systemInstruction: { parts: [{ text: factualSystemPrompt }] },
+          generationConfig: { temperature: 0 }
+        },
+        1
+      );
+
+      // Passo 2: Estruturar exclusivamente os jogos confirmados no Passo 1 em JSON conciso
       const systemPrompt = `Editor quantitativo do ProEdge AI (pt-PT).
-Pesquisa jogos OFICIAIS para:
-- FUTEBOL: dia ${d1Full} (WET).
-- BASQUETE (NBA/NCAA): noite de ${d1Full} e madrugada/manhã de ${d2Full} (WET).
-Inclui APENAS confrontos reais confirmados. Sê conciso nos textos (máximo 12 palavras por bullet e 1 frase curta no aiVerdict) para poupar tokens.
-Responde APENAS com array JSON válido:
+Converte EXCLUSIVAMENTE os jogos reais listados abaixo para um array JSON válido.
+PROIBIDO adicionar, inventar ou substituir equipas que não estejam na lista verificada.
+Sê conciso nos textos (máximo 12 palavras por bullet e 1 frase curta no aiVerdict).
+Responde APENAS com o array JSON:
 [
   {
     "id": "string",
@@ -1307,23 +1329,23 @@ Responde APENAS com array JSON válido:
     "statsBullets": ["dado curto 1", "dado curto 2"],
     "keyTags": ["Tag1", "Tag2"],
     "aiVerdict": "Parecer curto.",
-    "verifiedSource": "domínio"
+    "verifiedSource": "domínio real da fonte"
   }
 ]`;
 
-      const userPrompt = `Jogos oficiais Futebol ${d1Full} e Basquete noite ${d1Full}/madrug. ${d2Full} (WET) -> JSON.`;
+      const userPrompt = `Calendário real verificado para ${d1Full}:\n\n${factualRes.text}\n\nGera o JSON estrito apenas com estes jogos.`;
 
       const structuredRes = await callGeminiAPI(
         {
           contents: [{ parts: [{ text: userPrompt }] }],
-          tools: [{ google_search: {} }],
-          systemInstruction: { parts: [{ text: systemPrompt }] }
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          generationConfig: { temperature: 0.1 }
         },
         1
       );
 
       const parsed = parseAIJson(structuredRes.text);
-      const allSources = structuredRes.sources || [];
+      const allSources = [...new Set([...(factualRes.sources || []), ...(structuredRes.sources || [])])];
 
       if (Array.isArray(parsed) && parsed.length > 0) {
         const normalized = parsed.map((item, idx) => ({
