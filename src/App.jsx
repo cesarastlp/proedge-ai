@@ -25,7 +25,12 @@ import {
   Compass,
   Sliders,
   Shield,
-  Calendar
+  Calendar,
+  Lock,
+  User,
+  LogOut,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 // ============================================================================
@@ -989,9 +994,28 @@ function buildFallbackSlipAudit(slip, totalOdd, stake) {
 // MAIN WEBSITE COMPONENT
 // ============================================================================
 
+const AUTH_STORAGE_KEY = 'proedge_auth_session_v1';
+// Credenciais padrão de acesso (podes alterar ou configurar VITE_ADMIN_USER / VITE_ADMIN_PASS na Vercel)
+const DEFAULT_ADMIN_USER = 'cesar';
+const DEFAULT_ADMIN_PASS = 'proedge2026';
+
 export default function App() {
+  const [authUser, setAuthUser] = useState(() => {
+    try {
+      return window.localStorage?.getItem(AUTH_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
   const [games, setGames] = useState(INITIAL_AI_GAMES);
   const [selectedDate, setSelectedDate] = useState('2026-12-10');
+  const dailyCacheRef = useRef({});
   const [sportFilter, setSportFilter] = useState('Todos');
   const [marketFilter, setMarketFilter] = useState('Todos');
   const [expandedCards, setExpandedCards] = useState({});
@@ -1018,25 +1042,45 @@ export default function App() {
   const [matchQuery, setMatchQuery] = useState('');
   const [matchContext, setMatchContext] = useState('');
 
-  // Chave API Gemini para uso em localhost (mantém vazio no ambiente Canvas)
-  const [userApiKey, setUserApiKey] = useState(() => {
-    try {
-      return window.localStorage?.getItem('proedge_gemini_api_key') || '';
-    } catch {
-      return '';
-    }
-  });
-  const [showKeyModal, setShowKeyModal] = useState(false);
+  const handleLoginSubmit = (e) => {
+    e.preventDefault();
+    setLoginError('');
+    setIsLoggingIn(true);
 
-  const handleSaveApiKey = (val) => {
-    const trimmed = val.trim();
-    setUserApiKey(trimmed);
-    try {
-      if (trimmed) {
-        window.localStorage?.setItem('proedge_gemini_api_key', trimmed);
+    const expectedUser =
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_USER) ||
+      DEFAULT_ADMIN_USER;
+    const expectedPass =
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ADMIN_PASS) ||
+      DEFAULT_ADMIN_PASS;
+
+    window.setTimeout(() => {
+      if (
+        loginUsername.trim().toLowerCase() === expectedUser.trim().toLowerCase() &&
+        loginPassword === expectedPass
+      ) {
+        const cleanUser = loginUsername.trim();
+        setAuthUser(cleanUser);
+        setLoginPassword('');
+        try {
+          window.localStorage?.setItem(AUTH_STORAGE_KEY, cleanUser);
+        } catch {
+          // ignorar erro de storage
+        }
       } else {
-        window.localStorage?.removeItem('proedge_gemini_api_key');
+        setLoginError('Username ou senha incorretos. Verifica os dados de acesso.');
       }
+      setIsLoggingIn(false);
+    }, 320);
+  };
+
+  const handleLogout = () => {
+    setAuthUser('');
+    setLoginUsername('');
+    setLoginPassword('');
+    setLoginError('');
+    try {
+      window.localStorage?.removeItem(AUTH_STORAGE_KEY);
     } catch {
       // ignorar erro de storage
     }
@@ -1160,24 +1204,11 @@ export default function App() {
     }
   };
 
-  // Chamada resiliente à API Gemini: usa /api/gemini em produção (domínio/Vercel) ou chave local em dev
-  const callGeminiAPI = async (payload, retries = 2) => {
-    const apiKey = userApiKey.trim();
-    const isLocalHost =
-      typeof window !== 'undefined' &&
-      ['localhost', '127.0.0.1'].includes(window.location.hostname);
-
-    // Em domínio publicado (produção), chama o endpoint serverless /api/gemini.
-    // Em localhost, usa a chave colada no botão "Chave API" (ou tenta /api/gemini se usar `vercel dev`).
-    const useServerProxy = !isLocalHost || !apiKey;
-    const directGeminiUrl = apiKey
-      ? `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`
-      : '';
-    const url = useServerProxy ? '/api/gemini' : directGeminiUrl;
-
+  // Chamada resiliente à API Gemini através do endpoint serverless /api/gemini na Vercel
+  const callGeminiAPI = async (payload, retries = 1) => {
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        const res = await fetch(url, {
+        const res = await fetch('/api/gemini', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -1185,7 +1216,10 @@ export default function App() {
         const data = await res.json().catch(() => null);
 
         if (!res.ok) {
-          let apiErrMsg = res.status === 404 ? 'Rota /api/gemini não encontrada (404)' : `HTTP ${res.status}`;
+          let apiErrMsg =
+            res.status === 404
+              ? 'Rota /api/gemini não encontrada (404)'
+              : `HTTP ${res.status}`;
           if (data?.error && typeof data.error === 'string') {
             apiErrMsg = data.error;
           } else if (data?.error?.message) {
@@ -1193,40 +1227,6 @@ export default function App() {
           } else if (data?.message) {
             apiErrMsg = data.message;
           }
-
-          if (isLocalHost && !apiKey && (res.status === 404 || res.status === 500)) {
-            throw new Error('API_KEY_REQUIRED');
-          }
-
-          // Se /api/gemini falhar (ex.: 404 por Root Directory diferente) mas houver chave local guardada, tenta diretamente
-          if (useServerProxy && apiKey && directGeminiUrl) {
-            const directRes = await fetch(directGeminiUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload)
-            });
-            const directData = await directRes.json().catch(() => null);
-            if (directRes.ok && directData?.candidates?.[0]?.content?.parts?.[0]?.text) {
-              const cand = directData.candidates[0];
-              const chunks = cand?.groundingMetadata?.groundingChunks || [];
-              const webSources = chunks
-                .map((c) => c?.web?.uri)
-                .filter(Boolean)
-                .map((uri) => {
-                  try {
-                    return new URL(uri).hostname.replace(/^www\./, '');
-                  } catch {
-                    return null;
-                  }
-                })
-                .filter(Boolean);
-              return {
-                text: cand.content.parts[0].text,
-                sources: [...new Set(webSources)]
-              };
-            }
-          }
-
           throw new Error(apiErrMsg);
         }
 
@@ -1252,94 +1252,78 @@ export default function App() {
 
         return { text, sources: [...new Set(webSources)] };
       } catch (err) {
-        if (err?.message === 'API_KEY_REQUIRED') throw err;
         if (attempt === retries) throw err;
         await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
       }
     }
     throw new Error('Falha na ligação à IA');
   };
-  // Gerar sugestões do dia com Gemini + Google Search em 2 etapas para eliminar jogos inventados
-  const handleGenerateDailyAIPicks = async (targetDateISO = selectedDate) => {
+
+  // Gerar sugestões do dia com Gemini + Google Search (1 única chamada por data + cache)
+  const handleGenerateDailyAIPicks = async (targetDateISO = selectedDate, forceRefresh = false) => {
     const targetNextISO = getNextDateISO(targetDateISO);
     const d1Short = formatDatePT(targetDateISO);
     const d2Short = formatDatePT(targetNextISO);
     const d1Full = formatFullDatePT(targetDateISO);
     const d2Full = formatFullDatePT(targetNextISO);
 
+    if (!forceRefresh && Array.isArray(dailyCacheRef.current[targetDateISO]) && dailyCacheRef.current[targetDateISO].length > 0) {
+      const cached = dailyCacheRef.current[targetDateISO];
+      setGames(cached);
+      setAiError('');
+      setAiStatusMessage(
+        `${cached.length} jogos em cache • Futebol ${d1Short} & Basquete ${d1Short}/${d2Short}`
+      );
+      return;
+    }
+
     setIsGeneratingDaily(true);
     setAiError('');
     setAiStatusMessage(
-      `Passo 1/2: A confirmar calendário real de Futebol (${d1Short}) e Basquete (Noite ${d1Short} / Madrug. ${d2Short})...`
+      `A pesquisar calendário real de Futebol (${d1Short}) e Basquete (Noite ${d1Short} / Madrug. ${d2Short})...`
     );
 
     try {
-      // PASSO 1: Pesquisa factual estrita do calendário oficial (sem pedir JSON ainda, para maximizar precisão do Google Search)
-      const schedulePrompt = `Pesquisa no Google os jogos OFICIAIS realmente agendados para:
-1) FUTEBOL no dia ${d1Full} (Champions League, Europa League, ligas europeias ou sul-americanas em horário WET).
-2) BASQUETEBOL (NBA e NCAA Men's Basketball) na NOITE de ${d1Full} (a partir das 19:00 WET) e na MADRUGADA de ${d2Full} (entre 00:00 e 06:00 WET — o que corresponde à noite de ${d1Full} nos EUA, EST/PST).
-
-ATENÇÃO CRÍTICA:
-- Lista APENAS confrontos que encontraste explicitamente nos resultados de pesquisa para essa data exata (${d1Full} à noite nos EUA = madrugada de ${d2Full} em Portugal).
-- Se a NBA tiver poucos jogos ou nenhum jogo nessa noite (por exemplo, pausa da NBA Cup), diz isso claramente e lista apenas os jogos reais da NCAA ou NBA que existem nesse dia.
-- NUNCA inventes nem completes com jogos genéricos como "Bucks vs 76ers" ou "Suns vs Nuggets" se não estiverem no calendário oficial desse dia.`;
-
-      const scheduleRes = await callGeminiAPI({
-        contents: [{ parts: [{ text: schedulePrompt }] }],
-        tools: [{ google_search: {} }]
-      });
-
-      const verifiedScheduleText = scheduleRes.text;
-      const verifiedDomains = scheduleRes.sources;
-
-      setAiStatusMessage(
-        `Passo 2/2: A calcular estatísticas e mercados reais para ${d1Short}...`
-      );
-
-      // PASSO 2: Estruturar em JSON usando EXCLUSIVAMENTE os jogos confirmados no Passo 1
-      const systemPrompt = `És o editor-chefe de análise quantitativa desportiva do portal ProEdge AI (pt-PT).
-REGRA ABSOLUTA ANTI-ALUCINAÇÃO:
-- Só podes incluir jogos que estejam EXPLICITAMENTE confirmados na lista de calendário verificado fornecida abaixo.
-- Se houver menos de 6 jogos reais disponíveis no calendário verificado, devolve apenas os jogos reais existentes (por exemplo, 3, 4 ou 5 jogos) — NUNCA inventes confrontos para preencher espaço.
-- Para cada jogo, usa mercados reais e líquidos (Vencedor/Moneyline, Handicap/Spread padrão, Ambas Marcam ou Totais reais).
-- Responde APENAS com um array JSON válido (sem markdown nem texto fora do JSON):
+      const systemPrompt = `Editor quantitativo do ProEdge AI (pt-PT).
+Pesquisa jogos OFICIAIS para:
+- FUTEBOL: dia ${d1Full} (WET).
+- BASQUETE (NBA/NCAA): noite de ${d1Full} e madrugada/manhã de ${d2Full} (WET).
+Inclui APENAS confrontos reais confirmados. Sê conciso nos textos (máximo 12 palavras por bullet e 1 frase curta no aiVerdict) para poupar tokens.
+Responde APENAS com array JSON válido:
 [
   {
-    "id": "string única",
+    "id": "string",
     "sport": "Futebol" ou "Basquete",
-    "competition": "Nome oficial da competição",
-    "time": "Hora em WET ex: '20:00 (${d1Short})' ou '01:00 (Madrug. ${d2Short})'",
-    "match": "Equipa A vs Equipa B (exatamente como no calendário verificado)",
+    "competition": "Competição",
+    "time": "Hora WET ex: '20:00 (${d1Short})'",
+    "match": "Equipa A vs Equipa B",
     "marketCategory": "Vencedor / DNB" ou "Handicaps" ou "Golos / Pontos" ou "Cantos",
-    "selection": "Aposta principal recomendada",
-    "odd": número decimal realista,
-    "modelProb": número inteiro entre 65 e 94,
-    "safeSelection": "Alternativa mais segura",
-    "safeOdd": número decimal menor que odd,
-    "safeProb": número inteiro maior que modelProb,
-    "statsBullets": ["dado real 1", "dado real 2", "contexto 3"],
+    "selection": "Aposta principal",
+    "odd": número,
+    "modelProb": número 65-94,
+    "safeSelection": "Alternativa segura",
+    "safeOdd": número,
+    "safeProb": número 68-98,
+    "statsBullets": ["dado curto 1", "dado curto 2"],
     "keyTags": ["Tag1", "Tag2"],
-    "aiVerdict": "Parecer estatístico objetivo.",
-    "verifiedSource": "domínio da fonte consultada (ex: espn.com, uefa.com, flashscore.pt)"
+    "aiVerdict": "Parecer curto.",
+    "verifiedSource": "domínio"
   }
 ]`;
 
-      const jsonPrompt = `Com base EXCLUSIVAMENTE neste calendário oficial verificado pelo Google Search:
----
-${verifiedScheduleText}
----
-Fontes consultadas: ${verifiedDomains.join(', ') || 'espn.com, uefa.com'}
+      const userPrompt = `Jogos oficiais Futebol ${d1Full} e Basquete noite ${d1Full}/madrug. ${d2Full} (WET) -> JSON.`;
 
-Gera o array JSON com as análises estatísticas apenas para os jogos reais confirmados acima.`;
-
-      const structuredRes = await callGeminiAPI({
-        contents: [{ parts: [{ text: jsonPrompt }] }],
-        tools: [{ google_search: {} }],
-        systemInstruction: { parts: [{ text: systemPrompt }] }
-      });
+      const structuredRes = await callGeminiAPI(
+        {
+          contents: [{ parts: [{ text: userPrompt }] }],
+          tools: [{ google_search: {} }],
+          systemInstruction: { parts: [{ text: systemPrompt }] }
+        },
+        1
+      );
 
       const parsed = parseAIJson(structuredRes.text);
-      const allSources = [...new Set([...verifiedDomains, ...structuredRes.sources])];
+      const allSources = structuredRes.sources || [];
 
       if (Array.isArray(parsed) && parsed.length > 0) {
         const normalized = parsed.map((item, idx) => ({
@@ -1369,6 +1353,7 @@ Gera o array JSON com as análises estatísticas apenas para os jogos reais conf
           verifiedSource: item.verifiedSource || allSources[0] || 'espn.com'
         }));
 
+        dailyCacheRef.current[targetDateISO] = normalized;
         setGames(normalized);
         setAiStatusMessage(
           `${normalized.length} jogos reais confirmados • Futebol ${d1Short} & Basquete ${d1Short}/${d2Short}`
@@ -1377,17 +1362,10 @@ Gera o array JSON com as análises estatísticas apenas para os jogos reais conf
         throw new Error('Formato inesperado');
       }
     } catch (err) {
-      if (err?.message === 'API_KEY_REQUIRED') {
-        setShowKeyModal(true);
-        setAiError(
-          'Em localhost, insere a tua chave gratuita da Gemini API (Google AI Studio) no botão "Chave API" no topo.'
-        );
-      } else {
-        const detail = err?.message ? ` (${err.message})` : '';
-        setAiError(
-          `Não foi possível confirmar o calendário em tempo real para ${d1Short}${detail}; confirma a GEMINI_API_KEY na Vercel e faz Redeploy.`
-        );
-      }
+      const detail = err?.message ? ` (${err.message})` : '';
+      setAiError(
+        `Não foi possível atualizar o calendário em tempo real para ${d1Short}${detail}.`
+      );
       setAiStatusMessage(
         `Jornada ${d1Short} (Futebol) • Noite ${d1Short} & Madrug. ${d2Short} (Basquete)`
       );
@@ -1658,6 +1636,125 @@ Responde APENAS com um objeto JSON válido:
     }
   };
 
+  if (!authUser) {
+    return (
+      <div className="min-h-screen bg-[#120f17] text-[#f0e1ff] font-sans antialiased selection:bg-[#a855f7]/35 selection:text-[#f0e1ff] flex items-center justify-center p-4 relative overflow-hidden">
+        {/* Fundo WebGL 2 EtherFabric */}
+        <div aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none">
+          <EtherFabric
+            colors={['#120f17', '#2b1650', '#a855f7', '#f0e1ff']}
+            speed={0.5}
+            scale={1.15}
+            warp={1}
+            detail={6}
+            bands={0.9}
+            angle={25}
+            sheen={0.8}
+            softness={1}
+            grain={0.5}
+            mouseInfluence={0.6}
+            intro={true}
+            className="h-full w-full"
+          />
+          <div className="absolute inset-0 bg-[#120f17]/45 backdrop-blur-[1px]" />
+        </div>
+
+        <div className="relative z-10 w-full max-w-md rb-stagger-item">
+          <SpotlightCard
+            spotlightColor="rgba(168, 85, 247, 0.28)"
+            className="bg-[#120f17]/85 backdrop-blur-2xl border border-[#a855f7]/40 p-7 sm:p-9 shadow-[0_28px_70px_rgba(18,15,23,0.85)] space-y-6"
+          >
+            <div className="text-center space-y-3">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center shadow-[0_0_32px_rgba(168,85,247,0.5)]">
+                <Cpu className="w-7 h-7 text-[#120f17] stroke-[2.5]" />
+              </div>
+
+              <div>
+                <h1 className="text-2xl font-black tracking-tight text-[#f0e1ff]">
+                  ProEdge{' '}
+                  <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#c084fc] via-[#a855f7] to-[#f0e1ff]">
+                    AI
+                  </span>
+                </h1>
+                <p className="text-xs text-[#d8c7eb]/75 mt-1">
+                  Acesso restrito ao painel de inteligência estatística
+                </p>
+              </div>
+            </div>
+
+            {loginError && (
+              <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/40 flex items-center gap-2.5 text-xs text-rose-100">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
+                  Username
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-[#c084fc] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    placeholder="Introduz o teu username"
+                    className="w-full bg-[#2b1650]/50 border border-[#a855f7]/35 focus:border-[#c084fc] transition-colors rounded-2xl pl-10 pr-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
+                  Senha
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#c084fc] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-[#2b1650]/50 border border-[#a855f7]/35 focus:border-[#c084fc] transition-colors rounded-2xl pl-10 pr-11 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-[#d8c7eb]/70 hover:text-[#f0e1ff] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <ReactBitsButton
+                type="submit"
+                disabled={isLoggingIn}
+                shimmer={true}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-sm font-black shadow-[0_0_28px_rgba(168,85,247,0.45)] hover:shadow-[0_0_38px_rgba(240,225,255,0.45)] disabled:opacity-60 mt-2"
+              >
+                <Lock className="w-4 h-4" />
+                <span>{isLoggingIn ? 'A Validar Acesso...' : 'Entrar no Portal'}</span>
+              </ReactBitsButton>
+            </form>
+
+            <div className="pt-3 border-t border-[#a855f7]/20 text-center text-[11px] text-[#d8c7eb]/65">
+              Credenciais padrão: <span className="text-[#f0e1ff] font-bold">cesar</span> /{' '}
+              <span className="text-[#c084fc] font-bold">proedge2026</span>
+            </div>
+          </SpotlightCard>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#120f17] text-[#f0e1ff] font-sans antialiased selection:bg-[#a855f7]/35 selection:text-[#f0e1ff] overflow-x-hidden">
       {/* Fundo WebGL 2 EtherFabric Fixo em Tela Cheia */}
@@ -1732,19 +1829,6 @@ Responde APENAS com um objeto JSON válido:
 
           {/* Estado Gemini & Acesso Rápido ao Boletim */}
           <div className="flex items-center gap-2.5">
-            <ReactBitsButton
-              onClick={() => setShowKeyModal((prev) => !prev)}
-              title="Configurar chave Gemini API para uso em localhost"
-              className={`px-3 py-2 rounded-2xl backdrop-blur-md border text-xs font-extrabold ${
-                userApiKey
-                  ? 'bg-[#a855f7]/25 border-[#c084fc]/50 text-[#f0e1ff]'
-                  : 'bg-[#2b1650]/65 hover:bg-[#2b1650]/90 border-[#a855f7]/35 text-[#d8c7eb]'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5 text-[#c084fc]" />
-              <span className="hidden sm:inline">{userApiKey ? 'API Ativa' : 'Chave API'}</span>
-            </ReactBitsButton>
-
             <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/55 backdrop-blur-md border border-[#a855f7]/30 text-[11px] font-semibold text-[#e9d8ff]">
               <span className="w-2 h-2 rounded-full bg-[#c084fc] animate-ping" />
               <span>{aiStatusMessage}</span>
@@ -1766,43 +1850,17 @@ Responde APENAS com um objeto JSON válido:
                 {slip.length}
               </span>
             </ReactBitsButton>
+
+            <ReactBitsButton
+              onClick={handleLogout}
+              title={`Terminar sessão (${authUser})`}
+              className="px-3 py-2 rounded-2xl bg-[#2b1650]/55 hover:bg-rose-500/20 backdrop-blur-md border border-[#a855f7]/30 hover:border-rose-400/45 text-xs font-bold text-[#d8c7eb] hover:text-rose-200"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sair</span>
+            </ReactBitsButton>
           </div>
         </div>
-
-        {/* Barra de Configuração de Chave Gemini para Localhost */}
-        {showKeyModal && (
-          <div className="border-t border-[#a855f7]/25 bg-[#120f17]/95 backdrop-blur-xl px-4 sm:px-6 lg:px-8 py-3">
-            <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-              <div className="text-xs text-[#e6d5ff]/90">
-                <span className="font-extrabold text-[#f0e1ff]">Modo Localhost:</span> Cola a tua chave do{' '}
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline text-[#c084fc] font-bold"
-                >
-                  Google AI Studio
-                </a>{' '}
-                (guardada apenas no teu navegador).
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="password"
-                  value={userApiKey}
-                  onChange={(e) => handleSaveApiKey(e.target.value)}
-                  placeholder="AIzaSy..."
-                  className="w-full sm:w-64 bg-[#2b1650]/60 border border-[#c084fc]/45 rounded-xl px-3 py-1.5 text-xs text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
-                />
-                <ReactBitsButton
-                  onClick={() => setShowKeyModal(false)}
-                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17] text-xs font-black shrink-0"
-                >
-                  Concluir
-                </ReactBitsButton>
-              </div>
-            </div>
-          </div>
-        )}
       </header>
 
       {/* ====================================================================
@@ -1837,7 +1895,7 @@ Responde APENAS com um objeto JSON válido:
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <ReactBitsButton
-                  onClick={() => handleGenerateDailyAIPicks(selectedDate)}
+                  onClick={() => handleGenerateDailyAIPicks(selectedDate, true)}
                   disabled={isGeneratingDaily}
                   shimmer={true}
                   className="px-5 py-3 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-xs sm:text-sm font-black shadow-[0_0_30px_rgba(168,85,247,0.45)] hover:shadow-[0_0_40px_rgba(240,225,255,0.4)] disabled:opacity-60"
