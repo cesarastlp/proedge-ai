@@ -1170,9 +1170,10 @@ export default function App() {
     // Em domínio publicado (produção), chama o endpoint serverless /api/gemini.
     // Em localhost, usa a chave colada no botão "Chave API" (ou tenta /api/gemini se usar `vercel dev`).
     const useServerProxy = !isLocalHost || !apiKey;
-    const url = useServerProxy
-      ? '/api/gemini'
-      : `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+    const directGeminiUrl = apiKey
+      ? `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`
+      : '';
+    const url = useServerProxy ? '/api/gemini' : directGeminiUrl;
 
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
@@ -1181,18 +1182,60 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
+        const data = await res.json().catch(() => null);
+
         if (!res.ok) {
-          if (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 500) {
-            if (isLocalHost && !apiKey) {
-              throw new Error('API_KEY_REQUIRED');
+          let apiErrMsg = res.status === 404 ? 'Rota /api/gemini não encontrada (404)' : `HTTP ${res.status}`;
+          if (data?.error && typeof data.error === 'string') {
+            apiErrMsg = data.error;
+          } else if (data?.error?.message) {
+            apiErrMsg = data.error.message;
+          } else if (data?.message) {
+            apiErrMsg = data.message;
+          }
+
+          if (isLocalHost && !apiKey && (res.status === 404 || res.status === 500)) {
+            throw new Error('API_KEY_REQUIRED');
+          }
+
+          // Se /api/gemini falhar (ex.: 404 por Root Directory diferente) mas houver chave local guardada, tenta diretamente
+          if (useServerProxy && apiKey && directGeminiUrl) {
+            const directRes = await fetch(directGeminiUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            const directData = await directRes.json().catch(() => null);
+            if (directRes.ok && directData?.candidates?.[0]?.content?.parts?.[0]?.text) {
+              const cand = directData.candidates[0];
+              const chunks = cand?.groundingMetadata?.groundingChunks || [];
+              const webSources = chunks
+                .map((c) => c?.web?.uri)
+                .filter(Boolean)
+                .map((uri) => {
+                  try {
+                    return new URL(uri).hostname.replace(/^www\./, '');
+                  } catch {
+                    return null;
+                  }
+                })
+                .filter(Boolean);
+              return {
+                text: cand.content.parts[0].text,
+                sources: [...new Set(webSources)]
+              };
             }
           }
-          throw new Error(`HTTP ${res.status}`);
+
+          throw new Error(apiErrMsg);
         }
-        const data = await res.json();
+
         const candidate = data?.candidates?.[0];
         const text = candidate?.content?.parts?.[0]?.text || '';
-        if (!text) throw new Error('Resposta vazia da IA');
+        if (!text) {
+          const blockReason = data?.promptFeedback?.blockReason;
+          throw new Error(blockReason ? `Bloqueado (${blockReason})` : 'Resposta vazia da IA');
+        }
 
         const chunks = candidate?.groundingMetadata?.groundingChunks || [];
         const webSources = chunks
@@ -1340,8 +1383,9 @@ Gera o array JSON com as análises estatísticas apenas para os jogos reais conf
           'Em localhost, insere a tua chave gratuita da Gemini API (Google AI Studio) no botão "Chave API" no topo.'
         );
       } else {
+        const detail = err?.message ? ` (${err.message})` : '';
         setAiError(
-          `Não foi possível confirmar o calendário em tempo real para ${d1Short}; verifica a ligação ou a chave API.`
+          `Não foi possível confirmar o calendário em tempo real para ${d1Short}${detail}; confirma a GEMINI_API_KEY na Vercel e faz Redeploy.`
         );
       }
       setAiStatusMessage(
