@@ -34,12 +34,825 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
+// SHADER TRANSITION (LIQUID PURPLE WEBGL2 NAVIER-STOKES TRANSITION)
+// ============================================================================
+
+const LIQ_VERTEX = `#version 300 es
+const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+out vec2 vUv;
+void main() {
+  vec2 p = corners[gl_VertexID];
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const LIQ_HEAD = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 vUv;
+out vec4 outColor;
+`;
+
+const LIQ_FORCE = `${LIQ_HEAD}
+uniform sampler2D uVelocity;
+uniform vec2 uOrigin;
+uniform float uAspect;
+uniform float uCells;
+uniform float uDt;
+uniform float uTime;
+uniform float uSeed;
+uniform vec2 uFronts;
+uniform vec2 uPower;
+uniform float uStir;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float soft(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+vec2 curl(vec2 p) {
+  float e = 0.02;
+  float a = soft(p + vec2(0.0, e)) - soft(p - vec2(0.0, e));
+  float b = soft(p + vec2(e, 0.0)) - soft(p - vec2(e, 0.0));
+  return vec2(a, -b) / (2.0 * e);
+}
+
+float pick(float n) {
+  return fract(sin(n * 127.1 + uSeed * 311.7) * 43758.5453);
+}
+
+void main() {
+  vec2 p = vUv * vec2(uAspect, 1.0);
+  vec2 force = curl(p * 1.3 + vec2(uSeed * 7.3, uTime * 0.3)) * uStir;
+  force += curl(p * 2.6 + vec2(-uTime * 0.4, uSeed * 3.1)) * uStir * 0.4;
+  for (int ring = 0; ring < 2; ring++) {
+    float front = ring == 0 ? uFronts.x : uFronts.y;
+    float strength = ring == 0 ? uPower.x : uPower.y;
+    float shift = float(ring) * 17.0;
+    for (int i = 0; i < 6; i++) {
+      float fi = float(i) + shift;
+      float angle = (float(i) + pick(fi) * 0.6) / 6.0 * 6.2832 + uSeed * 2.4 + shift;
+      vec2 dir = vec2(cos(angle), sin(angle));
+      float power = (0.5 + pick(fi + 9.0)) * (i % 2 == 0 ? 1.0 : -0.75);
+      vec2 push = dir + vec2(-dir.y, dir.x) * (pick(fi + 21.0) - 0.5) * 0.9;
+      float width = 0.11 + front * 0.22;
+      vec2 away = p - (uOrigin + dir * front * 0.75);
+      force += push * power * strength * exp(-dot(away, away) / (width * width));
+    }
+  }
+  vec2 velocity = texture(uVelocity, vUv).xy + force * uCells * uDt;
+  outColor = vec4(velocity, 0.0, 1.0);
+}`;
+
+const LIQ_DIVERGENCE = `${LIQ_HEAD}
+uniform sampler2D uVelocity;
+uniform vec2 uTexel;
+void main() {
+  float l = texture(uVelocity, vUv - vec2(uTexel.x, 0.0)).x;
+  float r = texture(uVelocity, vUv + vec2(uTexel.x, 0.0)).x;
+  float b = texture(uVelocity, vUv - vec2(0.0, uTexel.y)).y;
+  float t = texture(uVelocity, vUv + vec2(0.0, uTexel.y)).y;
+  outColor = vec4(0.5 * (r - l + t - b), 0.0, 0.0, 1.0);
+}`;
+
+const LIQ_OPEN = `
+float pressureAt(vec2 uv) {
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
+  return texture(uPressure, uv).x;
+}`;
+
+const LIQ_PRESSURE = `${LIQ_HEAD}
+uniform sampler2D uPressure;
+uniform sampler2D uDivergence;
+uniform vec2 uTexel;
+${LIQ_OPEN}
+void main() {
+  float l = pressureAt(vUv - vec2(uTexel.x, 0.0));
+  float r = pressureAt(vUv + vec2(uTexel.x, 0.0));
+  float b = pressureAt(vUv - vec2(0.0, uTexel.y));
+  float t = pressureAt(vUv + vec2(0.0, uTexel.y));
+  outColor = vec4((l + r + b + t - texture(uDivergence, vUv).x) * 0.25, 0.0, 0.0, 1.0);
+}`;
+
+const LIQ_GRADIENT = `${LIQ_HEAD}
+uniform sampler2D uPressure;
+uniform sampler2D uVelocity;
+uniform vec2 uTexel;
+${LIQ_OPEN}
+void main() {
+  float l = pressureAt(vUv - vec2(uTexel.x, 0.0));
+  float r = pressureAt(vUv + vec2(uTexel.x, 0.0));
+  float b = pressureAt(vUv - vec2(0.0, uTexel.y));
+  float t = pressureAt(vUv + vec2(0.0, uTexel.y));
+  outColor = vec4(texture(uVelocity, vUv).xy - 0.5 * vec2(r - l, t - b), 0.0, 1.0);
+}`;
+
+const LIQ_SCALE = `${LIQ_HEAD}
+uniform sampler2D uSource;
+uniform float uScale;
+void main() {
+  outColor = texture(uSource, vUv) * uScale;
+}`;
+
+const LIQ_ADVECT = `${LIQ_HEAD}
+uniform sampler2D uVelocity;
+uniform sampler2D uSource;
+uniform vec2 uTexel;
+uniform float uDt;
+uniform float uKeep;
+uniform float uCarry;
+uniform float uBlend;
+void main() {
+  vec2 velocity = texture(uVelocity, vUv).xy;
+  vec2 at = vUv - velocity * uTexel * uDt;
+  vec2 value = texture(uSource, at).xy;
+  vec2 around = texture(uSource, at + vec2(uTexel.x, 0.0)).xy + texture(uSource, at - vec2(uTexel.x, 0.0)).xy;
+  around += texture(uSource, at + vec2(0.0, uTexel.y)).xy + texture(uSource, at - vec2(0.0, uTexel.y)).xy;
+  value = mix(value, around * 0.25, uBlend);
+  outColor = vec4((value + velocity * uCarry) * uKeep, 0.0, 1.0);
+}`;
+
+const LIQ_SPAN = 1.4;
+const LIQ_TICK = 1 / 240;
+
+function createLiquid(gl) {
+  if (
+    !gl.getExtension('EXT_color_buffer_float') &&
+    !gl.getExtension('EXT_color_buffer_half_float')
+  ) {
+    return null;
+  }
+
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  };
+  const vertex = compile(gl.VERTEX_SHADER, LIQ_VERTEX);
+  const programs = [];
+  const make = (source) => {
+    const program = gl.createProgram();
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, source));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+    programs.push(program);
+    const uniforms = {};
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < count; i++) {
+      const info = gl.getActiveUniform(program, i);
+      if (info) uniforms[info.name] = gl.getUniformLocation(program, info.name);
+    }
+    return { program, uniforms };
+  };
+  const P = {
+    force: make(LIQ_FORCE),
+    divergence: make(LIQ_DIVERGENCE),
+    pressure: make(LIQ_PRESSURE),
+    gradient: make(LIQ_GRADIENT),
+    scale: make(LIQ_SCALE),
+    advect: make(LIQ_ADVECT)
+  };
+  if (Object.values(P).some((item) => !item)) return null;
+
+  const targets = [];
+  const target = (width, height, internal, format) => {
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, format, gl.HALF_FLOAT, null);
+    const buffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const item = { texture, buffer, width, height };
+    targets.push(item);
+    return ok ? item : null;
+  };
+  const pair = (width, height, internal, format) => {
+    const a = target(width, height, internal, format);
+    const b = target(width, height, internal, format);
+    if (!a || !b) return null;
+    const item = {
+      read: a,
+      write: b,
+      swap: () => {
+        const hold = item.read;
+        item.read = item.write;
+        item.write = hold;
+      }
+    };
+    return item;
+  };
+
+  let field = null;
+  let failed = false;
+  const scene = {
+    origin: [0.5, 0.5],
+    aspect: 1,
+    cells: 128,
+    phase: -1,
+    elapsed: 0,
+    debt: 0,
+    time: 0,
+    seed: 1
+  };
+
+  const release = () => {
+    targets.forEach((item) => {
+      gl.deleteTexture(item.texture);
+      gl.deleteFramebuffer(item.buffer);
+    });
+    targets.length = 0;
+    field = null;
+  };
+
+  const allocate = (aspect) => {
+    const cells = 128 / Math.min(1, aspect);
+    const vw = Math.max(8, Math.round(cells * aspect));
+    const vh = Math.max(8, Math.round(cells));
+    if (field && field.velocity.read.width === vw && field.velocity.read.height === vh) return;
+    release();
+    const velocity = pair(vw, vh, gl.RG16F, gl.RG);
+    const pressure = pair(vw, vh, gl.R16F, gl.RED);
+    const divergence = target(vw, vh, gl.R16F, gl.RED);
+    const warp = pair(vw * 2, vh * 2, gl.RG16F, gl.RG);
+    if (!velocity || !pressure || !divergence || !warp) {
+      release();
+      failed = true;
+      return;
+    }
+    field = { velocity, pressure, divergence, warp };
+    scene.cells = cells;
+  };
+
+  const run = (item, values, output) => {
+    gl.useProgram(item.program);
+    let unit = 0;
+    Object.entries(values).forEach(([name, value]) => {
+      const location = item.uniforms[name];
+      if (!location) return;
+      if (typeof value === 'number') gl.uniform1f(location, value);
+      else if (Array.isArray(value)) {
+        if (value.length === 2) gl.uniform2f(location, value[0], value[1]);
+        else gl.uniform4f(location, value[0], value[1], value[2], value[3]);
+      } else {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, value);
+        gl.uniform1i(location, unit);
+        unit += 1;
+      }
+    });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, output.buffer);
+    gl.viewport(0, 0, output.width, output.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+
+  const clear = (item) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, item.buffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+
+  const begin = (origin, aspect) => {
+    if (failed) return;
+    allocate(aspect);
+    if (!field) return;
+    scene.origin = [origin[0] * aspect, 1 - origin[1]];
+    scene.aspect = aspect;
+    scene.phase = -1;
+    scene.elapsed = 0;
+    scene.debt = 0;
+    scene.seed = (scene.seed * 1.618 + 0.37) % 7;
+    [
+      field.velocity.read,
+      field.velocity.write,
+      field.pressure.read,
+      field.pressure.write,
+      field.warp.read,
+      field.warp.write
+    ].forEach(clear);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  };
+
+  const step = (phase, elapsed, lead, trail, reach) => {
+    if (!field || !P.force || !P.divergence || !P.pressure || !P.gradient || !P.scale || !P.advect)
+      return;
+    if (phase !== scene.phase) {
+      scene.phase = phase;
+      scene.elapsed = 0;
+    }
+    scene.debt += Math.min(0.06, Math.max(0, elapsed - scene.elapsed) * LIQ_SPAN);
+    scene.elapsed = elapsed;
+    const count = Math.min(8, Math.floor(scene.debt / LIQ_TICK));
+    if (count < 1) return;
+    const dt = scene.debt / count;
+    scene.debt = 0;
+    const push = (front) =>
+      2.6 * Math.min(1, front / 0.04) * Math.min(1, Math.max(0, (reach * 0.85 - front) / 0.2));
+    const vt = [1 / field.velocity.read.width, 1 / field.velocity.read.height];
+
+    for (let n = 0; n < count; n++) {
+      scene.time += dt;
+      run(
+        P.force,
+        {
+          uVelocity: field.velocity.read.texture,
+          uOrigin: scene.origin,
+          uAspect: scene.aspect,
+          uCells: scene.cells,
+          uDt: dt,
+          uTime: scene.time,
+          uSeed: scene.seed + phase * 1.7,
+          uFronts: [lead, trail],
+          uPower: [push(lead), push(trail)],
+          uStir: 1.2
+        },
+        field.velocity.write
+      );
+      field.velocity.swap();
+      run(P.divergence, { uVelocity: field.velocity.read.texture, uTexel: vt }, field.divergence);
+      run(P.scale, { uSource: field.pressure.read.texture, uScale: 0.8 }, field.pressure.write);
+      field.pressure.swap();
+      for (let i = 0; i < 22; i++) {
+        run(
+          P.pressure,
+          {
+            uPressure: field.pressure.read.texture,
+            uDivergence: field.divergence.texture,
+            uTexel: vt
+          },
+          field.pressure.write
+        );
+        field.pressure.swap();
+      }
+      run(
+        P.gradient,
+        {
+          uPressure: field.pressure.read.texture,
+          uVelocity: field.velocity.read.texture,
+          uTexel: vt
+        },
+        field.velocity.write
+      );
+      field.velocity.swap();
+      run(
+        P.advect,
+        {
+          uVelocity: field.velocity.read.texture,
+          uSource: field.velocity.read.texture,
+          uTexel: vt,
+          uDt: dt,
+          uKeep: Math.exp(-0.9 * dt),
+          uCarry: 0,
+          uBlend: 0.25
+        },
+        field.velocity.write
+      );
+      field.velocity.swap();
+      run(
+        P.advect,
+        {
+          uVelocity: field.velocity.read.texture,
+          uSource: field.warp.read.texture,
+          uTexel: vt,
+          uDt: dt,
+          uKeep: Math.exp(-1.6 * dt),
+          uCarry: (dt / scene.cells) * 0.6,
+          uBlend: 0.4
+        },
+        field.warp.write
+      );
+      field.warp.swap();
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  };
+
+  return {
+    begin,
+    step,
+    warp: () => (field ? field.warp.read.texture : null),
+    ready: () => !failed && !!field,
+    dispose: () => {
+      release();
+      programs.forEach((program) => gl.deleteProgram(program));
+    }
+  };
+}
+
+const TRANSITION_VERTEX = `#version 300 es
+const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+void main() {
+  gl_Position = vec4(corners[gl_VertexID], 0.0, 1.0);
+}`;
+
+const LOBE = 0.32;
+const RUSH = 1.7;
+
+const TRANSITION_FRAGMENT = `#version 300 es
+precision highp float;
+const float LOBE = ${LOBE.toFixed(3)};
+const float RUSH = ${RUSH.toFixed(3)};
+out vec4 outColor;
+uniform vec2 uRes;
+uniform float uQ;
+uniform float uT;
+uniform float uPhase;
+uniform vec2 uOrigin;
+uniform float uDir;
+uniform vec3 uA;
+uniform vec3 uB;
+uniform float uTime;
+uniform int uEffect;
+uniform float uLag;
+uniform float uSoft;
+uniform sampler2D uImage;
+uniform int uFill;
+uniform float uPixel;
+uniform vec2 uImageScale;
+uniform sampler2D uWarp;
+uniform int uSim;
+
+const float PI = 3.14159265;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float soft(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+float swell(vec2 p, float layer) {
+  float t = uTime * 0.16;
+  vec2 a = p * 1.7 + vec2(layer * 3.7 + 1.3, t);
+  vec2 b = mat2(0.8, -0.6, 0.6, 0.8) * p * 3.1 + vec2(-t * 1.2, layer * 5.1 + 4.2);
+  return soft(a) * 0.65 + soft(b) * 0.35;
+}
+
+vec2 carried(vec2 uv) {
+  vec2 shift = texture(uWarp, vec2(uv.x, 1.0 - uv.y)).xy;
+  float size = max(length(shift), 1e-5);
+  shift *= LOBE * tanh(size / LOBE) / size;
+  return vec2(shift.x, -shift.y);
+}
+
+float field(vec2 uv, float q, float reveal, float layer) {
+  float aspect = uRes.x / uRes.y;
+  vec2 o = uOrigin;
+  vec2 rel = vec2((uv.x - o.x) * aspect, uv.y - o.y);
+  float d = length(rel);
+  float far = length(vec2(max(o.x, 1.0 - o.x) * aspect, max(o.y, 1.0 - o.y)));
+  if (uEffect == 0) {
+    float lobe = LOBE;
+    float body;
+    if (uSim == 1) {
+      body = q * (far + lobe + 0.05) - length(rel - carried(uv)) - 0.004;
+    } else {
+      float n = swell(vec2(uv.x * aspect, uv.y), layer) * (1.0 - exp(-d / 0.09));
+      body = q * (far + lobe + 0.05) - lobe * 0.75 * n - d - 0.004;
+    }
+    return reveal < 0.5 ? body : -body;
+  }
+  return 0.0;
+}
+
+float speedOf(float q) {
+  return sin(PI * clamp(q, 0.0, 1.0));
+}
+
+float coverage(float f, float q, float stretch) {
+  float blur = speedOf(q) * uSoft * 0.005;
+  float w = max(fwidth(f), 1e-5) * 0.75 + blur * stretch;
+  return smoothstep(-w, w, f);
+}
+
+void main() {
+  vec2 frag = gl_FragCoord.xy;
+  vec2 uv = vec2(frag.x / uRes.x, 1.0 - frag.y / uRes.y);
+  float px = uRes.y * uPixel;
+  float lag = uLag;
+  float ta = uPhase < 0.5 ? uT / (1.0 - lag * 0.4) : (uT - lag * 0.6) / (1.0 - lag * 0.6);
+  float tb = uPhase < 0.5 ? (uT - lag) / (1.0 - lag) : uT / (1.0 - lag);
+  float qa = pow(clamp(ta, 0.0, 1.0), RUSH);
+  float qb = pow(clamp(tb, 0.0, 1.0), RUSH);
+
+  float fa = field(uv, qa, uPhase, 0.0);
+  float fb = field(uv, qb, uPhase, 1.0);
+  float sa = 1.0;
+  float sb = 1.0;
+  if (uSim == 1 && uEffect == 0) {
+    sa = clamp(length(vec2(dFdx(fa), dFdy(fa))) * uRes.y, 0.25, 4.0);
+    sb = clamp(length(vec2(dFdx(fb), dFdy(fb))) * uRes.y, 0.25, 4.0);
+  }
+  float ca = coverage(fa, qa, sa);
+  float cb = coverage(fb, qb, sb);
+  float da = fa / sa;
+  float db = fb / sb;
+  float moving = step(0.001, qa) * step(qa, 0.999);
+  float shadeA = exp(-max(-da, 0.0) * px / 46.0) * 0.32 * moving;
+  float shadeB = exp(-max(-db, 0.0) * px / 22.0) * 0.3 * step(0.001, qb);
+  float rim = exp(-pow(da * px / 1.1, 2.0)) * 0.28 * moving;
+
+  vec3 a = mix(uA * (1.0 - shadeB), vec3(0.94, 0.88, 1.0), rim);
+  vec3 b = uB;
+
+  vec3 col = a * ca * (1.0 - cb) + b * cb;
+  float alpha = ca * (1.0 - cb) + cb;
+  alpha += shadeA * (1.0 - alpha);
+
+  col = clamp(col, 0.0, 1.0);
+  outColor = vec4(min(col, vec3(alpha)), alpha);
+}`;
+
+const easeTransition = (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
+const nextAnimFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+function ShaderTransitionOverlay({
+  controllerRef,
+  contentRef,
+  colors = ['#a855f7', '#2b1650'],
+  duration = 1.35,
+  layerDelay = 0.28,
+  softness = 1,
+  depth = 1
+}) {
+  const canvasRef = useRef(null);
+  const live = useRef({ colors, duration, layerDelay, softness, depth });
+  live.current = { colors, duration, layerDelay, softness, depth };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    let gl = null;
+    try {
+      gl = canvas.getContext('webgl2', {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false
+      });
+    } catch {
+      gl = null;
+    }
+
+    if (!gl) {
+      controllerRef.current = {
+        run: async (update) => {
+          await update();
+        }
+      };
+      return undefined;
+    }
+
+    const compile = (type, source) => {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      return shader;
+    };
+    const program = gl.createProgram();
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, TRANSITION_VERTEX));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, TRANSITION_FRAGMENT));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return undefined;
+
+    gl.useProgram(program);
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+
+    const names = [
+      'uRes',
+      'uQ',
+      'uT',
+      'uPhase',
+      'uOrigin',
+      'uDir',
+      'uA',
+      'uB',
+      'uTime',
+      'uEffect',
+      'uLag',
+      'uSoft',
+      'uImage',
+      'uFill',
+      'uPixel',
+      'uImageScale',
+      'uWarp',
+      'uSim'
+    ];
+    const u = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)]));
+
+    let busy = false;
+    let width = window.innerWidth || 1;
+    let height = window.innerHeight || 1;
+    const start = performance.now();
+    const state = { origin: [0.5, 0.5], dir: 1, effect: 0, sim: false };
+    let liquid = undefined;
+    let disposed = false;
+
+    const resize = () => {
+      width = Math.max(1, window.innerWidth);
+      height = Math.max(1, window.innerHeight);
+      const ratio = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    };
+
+    const draw = (q, phase, t) => {
+      const l = live.current;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.useProgram(program);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(u.uRes, canvas.width, canvas.height);
+      gl.uniform1f(u.uQ, q);
+      gl.uniform1f(u.uT, t);
+      gl.uniform1f(u.uPhase, phase);
+      gl.uniform2f(u.uOrigin, state.origin[0], state.origin[1]);
+      gl.uniform1f(u.uDir, state.dir);
+      gl.uniform3fv(u.uA, hexToRgb(l.colors[0]));
+      gl.uniform3fv(u.uB, hexToRgb(l.colors[1]));
+      gl.uniform1f(u.uTime, (performance.now() - start) / 1000);
+      gl.uniform1i(u.uEffect, 0);
+      gl.uniform1f(u.uLag, Math.min(0.6, Math.max(0, l.layerDelay)));
+      gl.uniform1f(u.uSoft, Math.max(0, l.softness));
+      gl.uniform1f(u.uPixel, 1 / Math.min(2, window.devicePixelRatio || 1));
+      gl.uniform1i(u.uFill, 0);
+      const sim = state.sim && liquid ? liquid : null;
+      gl.uniform1i(u.uSim, sim ? 1 : 0);
+      if (sim) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, sim.warp());
+        gl.uniform1i(u.uWarp, 1);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+
+    const animate = (phase, seconds, each) =>
+      new Promise((resolve) => {
+        const began = performance.now();
+        const tick = (now) => {
+          if (disposed) {
+            resolve();
+            return;
+          }
+          const t = Math.min(1, (now - began) / 1000 / seconds);
+          each?.(t, easeTransition(t));
+          draw(easeTransition(t), phase, t);
+          if (t < 1) requestAnimationFrame(tick);
+          else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+
+    const originOf = (origin) => {
+      if (!origin) return [0.5, 0.12];
+      let x = width * 0.5;
+      let y = height * 0.12;
+      if (origin instanceof Element) {
+        const r = origin.getBoundingClientRect();
+        x = r.left + r.width / 2;
+        y = r.top + r.height / 2;
+      } else if (typeof origin.clientX === 'number') {
+        x = origin.clientX;
+        y = origin.clientY;
+      }
+      return [
+        Math.min(1, Math.max(0, x / width)),
+        Math.min(1, Math.max(0, y / height))
+      ];
+    };
+
+    controllerRef.current = {
+      run: async (update, options = {}) => {
+        if (busy) return;
+        if (reduce) {
+          await update();
+          return;
+        }
+        busy = true;
+        resize();
+        state.origin = originOf(options.origin);
+        state.dir = options.direction === 'back' ? -1 : 1;
+        const total = Math.max(0.5, live.current.duration);
+        const hold = Math.min(0.14, total * 0.08);
+        const half = (total - hold) / 2;
+        const content = contentRef?.current;
+        const depthVal = live.current.depth;
+
+        state.sim = false;
+        if (liquid === undefined) liquid = createLiquid(gl);
+        if (liquid) {
+          liquid.begin([state.origin[0], state.origin[1]], width / height);
+          state.sim = liquid.ready();
+        }
+        const flowing = state.sim && liquid ? liquid : null;
+        const lag = Math.min(0.6, Math.max(0, live.current.layerDelay));
+        const [ox, oy] = state.origin;
+        const reach =
+          Math.hypot(Math.max(ox, 1 - ox) * (width / height), Math.max(oy, 1 - oy)) + LOBE + 0.05;
+        const front = (t) => Math.pow(Math.min(1, Math.max(0, t)), RUSH) * reach;
+        const pour = (phase) =>
+          flowing
+            ? (t) => {
+                const first = front(t / (1 - lag * (phase === 0 ? 0.4 : 1)));
+                const second = front(
+                  phase === 0 ? (t - lag) / (1 - lag) : (t - lag * 0.6) / (1 - lag * 0.6)
+                );
+                flowing.step(phase, t, first, second, reach);
+              }
+            : undefined;
+
+        canvas.style.visibility = 'visible';
+        if (content && depthVal > 0) {
+          content.style.transition = `transform ${half}s cubic-bezier(0.6, 0, 0.4, 1), filter ${half}s cubic-bezier(0.6, 0, 0.4, 1)`;
+          content.style.transform = `scale(${1 - 0.03 * depthVal})`;
+          content.style.filter = `brightness(${1 - 0.25 * depthVal})`;
+        }
+
+        await animate(0, half, pour(0));
+
+        if (content && depthVal > 0) {
+          content.style.transition = 'none';
+          content.style.transform = `scale(${1 + 0.03 * depthVal})`;
+        }
+
+        await update();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+
+        const held = performance.now();
+        await nextAnimFrame();
+        await nextAnimFrame();
+        const rest = hold - (performance.now() - held) / 1000;
+        if (rest > 0) await new Promise((resolve) => window.setTimeout(resolve, rest * 1000));
+
+        if (content && depthVal > 0) {
+          content.getBoundingClientRect();
+          content.style.transition = `transform ${half * 1.1}s cubic-bezier(0.2, 0.7, 0.2, 1), filter ${half}s ease`;
+          content.style.transform = 'scale(1)';
+          content.style.filter = 'brightness(1)';
+        }
+
+        await animate(1, half, pour(1));
+
+        canvas.style.visibility = 'hidden';
+        state.sim = false;
+        if (content) {
+          content.style.transition = '';
+          content.style.transform = '';
+          content.style.filter = '';
+        }
+        busy = false;
+      }
+    };
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    return () => {
+      disposed = true;
+      liquid?.dispose();
+      window.removeEventListener('resize', resize);
+      controllerRef.current = null;
+      gl.deleteVertexArray(vao);
+      gl.deleteProgram(program);
+    };
+  }, [controllerRef, contentRef]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none invisible fixed inset-0 z-50 block h-full w-full"
+    />
+  );
+}
+
+// ============================================================================
 // REACT BITS INSPIRED INTERACTION COMPONENTS (Spring Click, Ripple, Spotlight, Dock)
 // ============================================================================
 
-/**
- * EtherFabric: Fundo fluido interativo WebGL 2 com deformação sinusoidal, brilho acetinado e resposta ao ponteiro.
- */
 const ETHER_VERTEX = `#version 300 es
 const vec2 corners[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
 void main() {
@@ -366,16 +1179,22 @@ function EtherFabric({
       mouse.has = false;
     };
 
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
-      resize();
-      draw();
-    }) : null;
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            resize();
+            draw();
+          })
+        : null;
     if (observer) observer.observe(host);
 
-    const io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((entries) => {
-      visible = entries.some((entry) => entry.isIntersecting);
-      if (visible) start();
-    }) : null;
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver((entries) => {
+            visible = entries.some((entry) => entry.isIntersecting);
+            if (visible) start();
+          })
+        : null;
     if (io) io.observe(host);
 
     window.addEventListener('pointermove', onMove, { passive: true });
@@ -401,9 +1220,6 @@ function EtherFabric({
   );
 }
 
-/**
- * ScrollProgressBar: Indicador fluido de progresso de leitura ao longo do topo do website.
- */
 function ScrollProgressBar() {
   const [progress, setProgress] = useState(0);
 
@@ -445,56 +1261,6 @@ function ScrollProgressBar() {
   );
 }
 
-/**
- * ScrollReveal: Revela secções ou blocos com mola suave e entrada em cascata ao entrar no ecrã.
- */
-function ScrollReveal({ children, className = '', delay = 0 }) {
-  const ref = useRef(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
-    if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
-      return;
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            setVisible(true);
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.08, rootMargin: '0px 0px -30px 0px' }
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div
-      ref={ref}
-      style={{
-        opacity: visible ? 1 : 0,
-        transform: visible ? 'translateY(0px) scale(1)' : 'translateY(22px) scale(0.985)',
-        transition: `opacity 680ms cubic-bezier(0.22, 1, 0.36, 1) ${delay}ms, transform 720ms cubic-bezier(0.34, 1.45, 0.64, 1) ${delay}ms`
-      }}
-      className={className}
-    >
-      {children}
-    </div>
-  );
-}
-
-/**
- * ReactBitsButton: Botão com compressão elástica (spring scale), brilho shimmer opcional e onda radial (ripple).
- */
 function ReactBitsButton({
   children,
   onClick,
@@ -593,9 +1359,6 @@ function ReactBitsButton({
   );
 }
 
-/**
- * SpotlightCard: Superfície translúcida de vidro violeta-nocturno com halo de luz no ponteiro e mola ao clique.
- */
 function SpotlightCard({
   children,
   className = '',
@@ -653,93 +1416,6 @@ function SpotlightCard({
   );
 }
 
-/**
- * AnimatedSegmentedPill: Seletor segmentado com polegar deslizante em violeta luminoso e mola suave.
- */
-function AnimatedSegmentedPill({ options, value, onChange }) {
-  const containerRef = useRef(null);
-  const btnRefs = useRef({});
-  const [thumbStyle, setThumbStyle] = useState({ left: 4, width: 0, opacity: 0 });
-
-  useEffect(() => {
-    const activeEl = btnRefs.current[value];
-    const containerEl = containerRef.current;
-    if (!activeEl || !containerEl) return;
-
-    const containerRect = containerEl.getBoundingClientRect();
-    const activeRect = activeEl.getBoundingClientRect();
-
-    setThumbStyle({
-      left: activeRect.left - containerRect.left,
-      width: activeRect.width,
-      opacity: 1
-    });
-  }, [value, options]);
-
-  useEffect(() => {
-    const handleResize = () => {
-      const activeEl = btnRefs.current[value];
-      const containerEl = containerRef.current;
-      if (!activeEl || !containerEl) return;
-      const containerRect = containerEl.getBoundingClientRect();
-      const activeRect = activeEl.getBoundingClientRect();
-      setThumbStyle({
-        left: activeRect.left - containerRect.left,
-        width: activeRect.width,
-        opacity: 1
-      });
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, [value]);
-
-  return (
-    <div
-      ref={containerRef}
-      className="relative inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#120f17]/85 backdrop-blur-md border border-[#a855f7]/25 shadow-inner"
-    >
-      <div
-        aria-hidden="true"
-        style={{
-          transform: `translateX(${thumbStyle.left - 4}px)`,
-          width: `${thumbStyle.width}px`,
-          opacity: thumbStyle.opacity,
-          transition:
-            'transform 360ms cubic-bezier(0.34, 1.56, 0.64, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease'
-        }}
-        className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] shadow-[0_0_24px_rgba(168,85,247,0.48)] z-0"
-      />
-
-      {options.map((opt) => {
-        const active = value === opt.id;
-        return (
-          <button
-            key={opt.id}
-            ref={(node) => {
-              btnRefs.current[opt.id] = node;
-            }}
-            type="button"
-            onClick={() => onChange(opt.id)}
-            style={{
-              transform: active ? 'scale(1)' : 'scale(0.97)',
-              transition: 'transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), color 200ms ease'
-            }}
-            className={`relative z-10 rounded-xl px-3.5 py-1.5 text-xs font-bold cursor-pointer flex items-center gap-1.5 ${
-              active
-                ? 'text-[#120f17]'
-                : 'text-[#d8c7eb]/75 hover:text-[#f0e1ff]'
-            }`}
-          >
-            {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-            <span>{opt.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 // ============================================================================
 // UTILITÁRIOS DE DATA & JORNADA NOTURNA (WET)
 // ============================================================================
@@ -783,7 +1459,7 @@ function formatFullDatePT(dateISO) {
 }
 
 // ============================================================================
-// JOGOS REAIS DE HOJE (09 DE DEZEMBRO DE 2026 — WET)
+// JOGOS INICIAIS DE REFERÊNCIA
 // ============================================================================
 
 const INITIAL_AI_GAMES = [
@@ -1033,7 +1709,12 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(() => getTodayISOLisbon());
   const dailyCacheRef = useRef({});
   const initialAutoLoadRef = useRef(false);
-  const [sportFilter, setSportFilter] = useState('Todos');
+
+  // Secção ativa do portal (alternada com transição Shader Liquid Roxa)
+  const [activeSection, setActiveSection] = useState('destaques-ia');
+  const transitionControllerRef = useRef(null);
+  const pageContentRef = useRef(null);
+
   const [marketFilter, setMarketFilter] = useState('Todos');
   const [expandedCards, setExpandedCards] = useState({});
   const [editingGameId, setEditingGameId] = useState(null);
@@ -1129,7 +1810,7 @@ export default function App() {
     }));
   }, [todayISO]);
 
-  // Keyframes React Bits (Ripple, Shimmer Sweep, Stagger Reveal & Glow Pulse)
+  // Keyframes React Bits (Ripple, Shimmer Sweep, Stagger Reveal)
   useEffect(() => {
     const styleId = 'reactbits-website-keyframes';
     if (document.getElementById(styleId)) return;
@@ -1157,55 +1838,80 @@ export default function App() {
         35% {
           opacity: 0.9;
         }
-        70% {
-          opacity: 0;
+        65% {
+          opacity: 0.9;
         }
         100% {
-          transform: translateX(65%) skewX(-14deg);
+          transform: translateX(135%) skewX(-14deg);
           opacity: 0;
         }
       }
-      @keyframes rbStaggerEnter {
+      @keyframes rbCardStagger {
         0% {
           opacity: 0;
-          transform: translateY(18px) scale(0.972);
+          transform: translateY(16px) scale(0.975);
         }
         100% {
           opacity: 1;
           transform: translateY(0) scale(1);
         }
       }
-      @keyframes rbAuraPulse {
-        0%, 100% {
-          opacity: 0.45;
-          transform: scale(1);
-        }
-        50% {
-          opacity: 0.75;
-          transform: scale(1.03);
-        }
-      }
       .rb-stagger-item {
-        animation: rbStaggerEnter 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: rbCardStagger 440ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
       }
     `;
     document.head.appendChild(styleEl);
   }, []);
 
-  const scrollToSection = (sectionId) => {
-    const el = document.getElementById(sectionId);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const scrollToSection = (sectionId, eventOrOrigin = null) => {
+    if (sectionId === activeSection) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const origin =
+      eventOrOrigin && typeof eventOrOrigin.clientX === 'number'
+        ? { clientX: eventOrOrigin.clientX, clientY: eventOrOrigin.clientY }
+        : eventOrOrigin?.currentTarget instanceof Element
+        ? eventOrOrigin.currentTarget
+        : null;
+
+    if (transitionControllerRef.current) {
+      transitionControllerRef.current.run(
+        () => {
+          setMarketFilter('Todos');
+          setActiveSection(sectionId);
+        },
+        { origin, effect: 'liquid' }
+      );
+    } else {
+      setMarketFilter('Todos');
+      setActiveSection(sectionId);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
-  const filteredGames = useMemo(() => {
-    return games.filter((g) => {
-      const sportOk = sportFilter === 'Todos' || g.sport === sportFilter;
-      const marketOk = marketFilter === 'Todos' || g.marketCategory === marketFilter;
-      return sportOk && marketOk;
-    });
-  }, [games, sportFilter, marketFilter]);
+  const footballGames = useMemo(
+    () => games.filter((g) => g.sport === 'Futebol'),
+    [games]
+  );
+
+  const basketballGames = useMemo(
+    () => games.filter((g) => g.sport === 'Basquete'),
+    [games]
+  );
+
+  const filteredFootballGames = useMemo(() => {
+    return footballGames.filter(
+      (g) => marketFilter === 'Todos' || g.marketCategory === marketFilter
+    );
+  }, [footballGames, marketFilter]);
+
+  const filteredBasketballGames = useMemo(() => {
+    return basketballGames.filter(
+      (g) => marketFilter === 'Todos' || g.marketCategory === marketFilter
+    );
+  }, [basketballGames, marketFilter]);
 
   const parseAIJson = (rawText) => {
     const cleaned = (rawText || '')
@@ -1284,7 +1990,7 @@ export default function App() {
     throw new Error('Falha na ligação à IA');
   };
 
-  // Gerar sugestões do dia com Gemini + Google Search (1 única chamada por data + cache)
+  // Gerar sugestões do dia com Gemini + Google Search (verificação factual em 2 passos + cache)
   const handleGenerateDailyAIPicks = async (targetDateISO = selectedDate, forceRefresh = false) => {
     const targetNextISO = getNextDateISO(targetDateISO);
     const d1Short = formatDatePT(targetDateISO);
@@ -1309,7 +2015,6 @@ export default function App() {
     );
 
     try {
-      // Passo 1: Pesquisa factual livre no Google Search (sem restrição de JSON) para evitar jogos inventados
       const factualSystemPrompt = `És um verificador rigoroso de calendários desportivos oficiais.
 Data atual de referência: ${formatFullDatePT(targetDateISO)}.
 Regras absolutas:
@@ -1331,7 +2036,6 @@ Regras absolutas:
         1
       );
 
-      // Passo 2: Estruturar exclusivamente os jogos confirmados no Passo 1 em JSON conciso
       const systemPrompt = `Editor quantitativo do ProEdge AI (pt-PT).
 Converte EXCLUSIVAMENTE os jogos reais listados abaixo para um array JSON válido.
 PROIBIDO adicionar, inventar ou substituir equipas que não estejam na lista verificada.
@@ -1509,7 +2213,7 @@ Devolve APENAS um objeto JSON válido com a estrutura:
       setSlipAuditResult(null);
       setMatchQuery('');
       setMatchContext('');
-      scrollToSection('jogos-analises');
+      scrollToSection(newGame.sport === 'Basquete' ? 'basquete' : 'futebol');
     } catch {
       const fallbackGame = buildFallbackCustomGame(matchQuery, matchContext);
       setGames((prev) => [fallbackGame, ...prev]);
@@ -1518,7 +2222,7 @@ Devolve APENAS um objeto JSON válido com a estrutura:
       setSlipAuditResult(null);
       setMatchQuery('');
       setMatchContext('');
-      scrollToSection('jogos-analises');
+      scrollToSection(fallbackGame.sport === 'Basquete' ? 'basquete' : 'futebol');
     } finally {
       setIsAnalyzingSingle(false);
     }
@@ -1693,7 +2397,6 @@ Responde APENAS com um objeto JSON válido:
   if (!authUser) {
     return (
       <div className="min-h-screen bg-[#120f17] text-[#f0e1ff] font-sans antialiased selection:bg-[#a855f7]/35 selection:text-[#f0e1ff] flex items-center justify-center p-4 relative overflow-hidden">
-        {/* Fundo WebGL 2 EtherFabric */}
         <div aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none">
           <EtherFabric
             colors={['#120f17', '#2b1650', '#a855f7', '#f0e1ff']}
@@ -1806,6 +2509,17 @@ Responde APENAS com um objeto JSON válido:
 
   return (
     <div className="min-h-screen bg-[#120f17] text-[#f0e1ff] font-sans antialiased selection:bg-[#a855f7]/35 selection:text-[#f0e1ff] overflow-x-hidden">
+      {/* Transição Líquida Roxa entre Secções */}
+      <ShaderTransitionOverlay
+        controllerRef={transitionControllerRef}
+        contentRef={pageContentRef}
+        colors={['#a855f7', '#2b1650']}
+        duration={1.35}
+        layerDelay={0.28}
+        softness={1}
+        depth={1}
+      />
+
       {/* Fundo WebGL 2 EtherFabric Fixo em Tela Cheia */}
       <div aria-hidden="true" className="fixed inset-0 z-0 pointer-events-none">
         <EtherFabric
@@ -1823,11 +2537,9 @@ Responde APENAS com um objeto JSON válido:
           intro={true}
           className="h-full w-full"
         />
-        {/* Véu etéreo para reforçar a legibilidade dos cartões em vidro escuro */}
         <div className="absolute inset-0 bg-[#120f17]/40 backdrop-blur-[1px]" />
       </div>
 
-      {/* Barra de Progresso de Scroll */}
       <ScrollProgressBar />
 
       {/* ====================================================================
@@ -1835,10 +2547,10 @@ Responde APENAS com um objeto JSON válido:
          ==================================================================== */}
       <header className="sticky top-0 z-40 bg-[#120f17]/75 backdrop-blur-xl border-b border-[#a855f7]/25 shadow-[0_8px_32px_rgba(18,15,23,0.55)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          {/* Identidade Editorial */}
-          <a
-            href="#destaques-ia"
-            className="flex items-center gap-3 group focus:outline-none"
+          <button
+            type="button"
+            onClick={(e) => scrollToSection('destaques-ia', e)}
+            className="flex items-center gap-3 group focus:outline-none cursor-pointer text-left"
           >
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center shadow-[0_0_26px_rgba(168,85,247,0.45)] transition-transform duration-300 group-hover:scale-105">
               <Cpu className="w-5 h-5 text-[#120f17] stroke-[2.5]" />
@@ -1856,24 +2568,33 @@ Responde APENAS com um objeto JSON válido:
                 Sports Intelligence Portal
               </span>
             </div>
-          </a>
+          </button>
 
-          {/* Links de Navegação do Website */}
+          {/* Links de Navegação das Secções com Transição Liquid */}
           <nav className="hidden md:flex items-center gap-1 bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 px-2 py-1.5 rounded-2xl">
             {[
               { id: 'destaques-ia', label: 'Destaques IA' },
-              { id: 'jogos-analises', label: 'Jogos & Análises' },
+              { id: 'futebol', label: `⚽ Futebol (${footballGames.length})` },
+              { id: 'basquete', label: `🏀 Basquete (${basketballGames.length})` },
               { id: 'analisar-jogo', label: 'Analisar Jogo' },
               { id: 'como-funciona', label: 'Como Funciona' }
-            ].map((nav) => (
-              <ReactBitsButton
-                key={nav.id}
-                onClick={() => scrollToSection(nav.id)}
-                className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20"
-              >
-                {nav.label}
-              </ReactBitsButton>
-            ))}
+            ].map((nav) => {
+              const isActive = activeSection === nav.id;
+              return (
+                <ReactBitsButton
+                  key={nav.id}
+                  onClick={(e) => scrollToSection(nav.id, e)}
+                  shimmer={isActive}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] shadow-[0_0_20px_rgba(168,85,247,0.45)]'
+                      : 'text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20'
+                  }`}
+                >
+                  {nav.label}
+                </ReactBitsButton>
+              );
+            })}
           </nav>
 
           {/* Estado Gemini & Acesso Rápido ao Boletim */}
@@ -1887,8 +2608,11 @@ Responde APENAS com um objeto JSON válido:
               onClick={() => {
                 if (window.innerWidth < 1024) {
                   setMobileSlipOpen(true);
+                } else if (activeSection !== 'futebol' && activeSection !== 'basquete') {
+                  scrollToSection('futebol');
                 } else {
-                  scrollToSection('boletim-multiplo');
+                  const el = document.getElementById('boletim-multiplo');
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
               className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/65 hover:bg-[#2b1650]/90 backdrop-blur-md border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff]"
@@ -1910,983 +2634,1150 @@ Responde APENAS com um objeto JSON válido:
             </ReactBitsButton>
           </div>
         </div>
+
+        {/* Barra de Navegação Mobile / Tablet para alternar secções */}
+        <div className="md:hidden border-t border-[#a855f7]/20 px-4 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'destaques-ia', label: 'Destaques' },
+            { id: 'futebol', label: `⚽ Futebol (${footballGames.length})` },
+            { id: 'basquete', label: `🏀 Basquete (${basketballGames.length})` },
+            { id: 'analisar-jogo', label: 'Analisar' },
+            { id: 'como-funciona', label: 'Metodologia' }
+          ].map((nav) => {
+            const isActive = activeSection === nav.id;
+            return (
+              <button
+                key={nav.id}
+                type="button"
+                onClick={(e) => scrollToSection(nav.id, e)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer transition-all ${
+                  isActive
+                    ? 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17]'
+                    : 'bg-[#2b1650]/50 text-[#d8c7eb]/80 border border-[#a855f7]/25'
+                }`}
+              >
+                {nav.label}
+              </button>
+            );
+          })}
+        </div>
       </header>
 
-      {/* ====================================================================
-          2. HERO SECTION EDITORIAL DE WEBSITE DESPORTIVO
-         ==================================================================== */}
-      <section
-        id="destaques-ia"
-        className="relative z-10 border-b border-[#a855f7]/20 bg-gradient-to-b from-[#120f17]/55 via-[#2b1650]/25 to-[#120f17]/65 backdrop-blur-sm"
-      >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Texto Editorial e Ações */}
-            <div className="lg:col-span-7 space-y-5 rb-stagger-item">
-              <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-[#a855f7]/20 backdrop-blur-md border border-[#c084fc]/40 text-[#f0e1ff] text-xs font-extrabold uppercase tracking-wider shadow-[0_0_20px_rgba(168,85,247,0.22)]">
-                <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
-                <span>
-                  Jornada {formatFullDatePT(selectedDate)} • Futebol ({selectedDayShort}) & Basquete (Noite {selectedDayShort} / Madrug. {nextDayShort})
-                </span>
-              </div>
-
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-[#f0e1ff] leading-[1.12]">
-                Inteligência Estatística para{' '}
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#c084fc] via-[#a855f7] to-[#f0e1ff]">
-                  Futebol e Basquete
-                </span>{' '}
-                em Tempo Real.
-              </h1>
-
-              <p className="text-sm sm:text-base text-[#e6d5ff]/85 leading-relaxed max-w-2xl">
-                Escolhe o dia da jornada para Futebol e Basquete. No basquetebol, o motor IA agrupa automaticamente os jogos da noite do dia escolhido e da madrugada/manhã do dia seguinte (WET).
-              </p>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                <ReactBitsButton
-                  onClick={() => handleGenerateDailyAIPicks(selectedDate, true)}
-                  disabled={isGeneratingDaily}
-                  shimmer={true}
-                  className="px-5 py-3 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-xs sm:text-sm font-black shadow-[0_0_30px_rgba(168,85,247,0.45)] hover:shadow-[0_0_40px_rgba(240,225,255,0.4)] disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-4 h-4 ${isGeneratingDaily ? 'animate-spin' : ''}`} />
-                  <span>
-                    {isGeneratingDaily
-                      ? `A Pesquisar Jornada ${selectedDayShort}...`
-                      : `Atualizar Jogos de ${selectedDayShort} com IA`}
-                  </span>
-                </ReactBitsButton>
-
-                <ReactBitsButton
-                  onClick={() => scrollToSection('analisar-jogo')}
-                  className="px-5 py-3 rounded-2xl bg-[#2b1650]/65 hover:bg-[#2b1650]/90 backdrop-blur-md border border-[#a855f7]/40 hover:border-[#f0e1ff]/60 text-[#f0e1ff] text-xs sm:text-sm font-extrabold"
-                >
-                  <Search className="w-4 h-4 text-[#c084fc] transition-transform duration-300 group-hover:scale-110" />
-                  <span>Analisar Confronto Sob Pedido</span>
-                </ReactBitsButton>
-              </div>
-            </div>
-
-            {/* Painel Destaque Editorial (Cartaz do Dia) */}
-            <div className="lg:col-span-5">
-              <SpotlightCard
-                spotlightColor="rgba(168, 85, 247, 0.28)"
-                className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/35 p-6 shadow-[0_20px_50px_rgba(18,15,23,0.65)] space-y-5"
-              >
-                <div className="flex items-center justify-between border-b border-[#a855f7]/25 pb-3.5">
-                  <div className="flex items-center gap-2">
-                    <BarChart2 className="w-4 h-4 text-[#c084fc]" />
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-[#f0e1ff]">
-                      Radar Quantitativo • {selectedDayShort}
+      {/* Wrapper controlado pela transição Liquid */}
+      <div ref={pageContentRef} className="relative z-10 origin-center">
+        {/* ====================================================================
+            SECÇÃO 1: DESTAQUES IA (VISÃO GERAL & RADAR QUANTITATIVO)
+           ==================================================================== */}
+        {activeSection === 'destaques-ia' && (
+          <section
+            id="destaques-ia"
+            className="min-h-[calc(100vh-8rem)] flex items-center border-b border-[#a855f7]/20 bg-gradient-to-b from-[#120f17]/55 via-[#2b1650]/25 to-[#120f17]/65 backdrop-blur-sm"
+          >
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 w-full">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                <div className="lg:col-span-7 space-y-5 rb-stagger-item">
+                  <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-[#a855f7]/20 backdrop-blur-md border border-[#c084fc]/40 text-[#f0e1ff] text-xs font-extrabold uppercase tracking-wider shadow-[0_0_20px_rgba(168,85,247,0.22)]">
+                    <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
+                    <span>
+                      Jornada {formatFullDatePT(selectedDate)} • Futebol ({selectedDayShort}) & Basquete (Noite {selectedDayShort} / Madrug. {nextDayShort})
                     </span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#a855f7]/20 text-[#f0e1ff] border border-[#c084fc]/35">
-                    {games.length} Jogos Ativos
-                  </span>
+
+                  <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-[#f0e1ff] leading-[1.12]">
+                    Inteligência Estatística para{' '}
+                    <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#c084fc] via-[#a855f7] to-[#f0e1ff]">
+                      Futebol e Basquete
+                    </span>{' '}
+                    em Tempo Real.
+                  </h1>
+
+                  <p className="text-sm sm:text-base text-[#e6d5ff]/85 leading-relaxed max-w-2xl">
+                    Explora secções dedicadas para Futebol e Basquete com transição fluida em tempo real. No basquetebol, o motor IA agrupa automaticamente os jogos da noite do dia escolhido e da madrugada/manhã do dia seguinte (WET).
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 max-w-xl">
+                    <ReactBitsButton
+                      onClick={(e) => scrollToSection('futebol', e)}
+                      shimmer={true}
+                      className="px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-xs sm:text-sm font-black shadow-[0_0_30px_rgba(168,85,247,0.45)]"
+                    >
+                      <span>⚽ Entrar em Futebol ({footballGames.length})</span>
+                      <ArrowUpRight className="w-4 h-4" />
+                    </ReactBitsButton>
+
+                    <ReactBitsButton
+                      onClick={(e) => scrollToSection('basquete', e)}
+                      className="px-5 py-3.5 rounded-2xl bg-[#2b1650]/75 hover:bg-[#2b1650] backdrop-blur-md border border-[#c084fc]/45 text-[#f0e1ff] text-xs sm:text-sm font-black"
+                    >
+                      <span>🏀 Entrar em Basquete ({basketballGames.length})</span>
+                      <ArrowUpRight className="w-4 h-4 text-[#c084fc]" />
+                    </ReactBitsButton>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <ReactBitsButton
+                      onClick={() => handleGenerateDailyAIPicks(selectedDate, true)}
+                      disabled={isGeneratingDaily}
+                      className="px-4 py-2.5 rounded-2xl bg-[#120f17]/75 hover:bg-[#2b1650]/70 border border-[#a855f7]/35 text-[#e6d5ff] text-xs font-extrabold disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-[#c084fc] ${isGeneratingDaily ? 'animate-spin' : ''}`} />
+                      <span>
+                        {isGeneratingDaily
+                          ? `A Pesquisar Jornada ${selectedDayShort}...`
+                          : `Atualizar Jogos de ${selectedDayShort} com IA`}
+                      </span>
+                    </ReactBitsButton>
+
+                    <ReactBitsButton
+                      onClick={(e) => scrollToSection('analisar-jogo', e)}
+                      className="px-4 py-2.5 rounded-2xl bg-[#120f17]/75 hover:bg-[#2b1650]/70 border border-[#a855f7]/35 text-[#e6d5ff] text-xs font-extrabold"
+                    >
+                      <Search className="w-3.5 h-3.5 text-[#c084fc]" />
+                      <span>Analisar Confronto Sob Pedido</span>
+                    </ReactBitsButton>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 transition-transform duration-300 hover:-translate-y-0.5">
-                    <div className="text-[11px] font-bold text-[#d8c7eb]/80">Futebol ({selectedDayShort})</div>
-                    <div className="text-2xl font-black text-[#c084fc] mt-1">
-                      {games.filter((g) => g.sport === 'Futebol').length}
-                    </div>
-                    <div className="text-[10px] text-[#d8c7eb]/70 mt-0.5">Golos & Cantos</div>
-                  </div>
-
-                  <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 transition-transform duration-300 hover:-translate-y-0.5">
-                    <div className="text-[11px] font-bold text-[#d8c7eb]/80">Basquete</div>
-                    <div className="text-2xl font-black text-[#f0e1ff] mt-1">
-                      {games.filter((g) => g.sport === 'Basquete').length}
-                    </div>
-                    <div className="text-[10px] text-[#c084fc] mt-0.5">
-                      Noite {selectedDayShort} / Madrug. {nextDayShort}
-                    </div>
-                  </div>
-
-                  <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 transition-transform duration-300 hover:-translate-y-0.5">
-                    <div className="text-[11px] font-bold text-[#d8c7eb]/80">Confiança Média</div>
-                    <div className="text-2xl font-black text-[#f0e1ff] mt-1">
-                      {Math.round(
-                        games.reduce((acc, g) => acc + g.modelProb, 0) / Math.max(1, games.length)
-                      )}
-                      %
-                    </div>
-                    <div className="text-[10px] text-[#c084fc] mt-0.5">Score Modelo</div>
-                  </div>
-                </div>
-
-                <div className="bg-[#120f17]/75 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 flex items-center justify-between gap-3">
-                  <div className="text-xs text-[#d8c7eb]/80">
-                    <span className="font-bold text-[#f0e1ff] block">Regra Horária WET Ativa:</span>
-                    Futebol dia {selectedDayShort} • NBA/NCAA noite de {selectedDayShort} até madrugada de {nextDayShort}
-                  </div>
-                  <ReactBitsButton
-                    onClick={() => scrollToSection('jogos-analises')}
-                    className="px-3 py-2 rounded-xl bg-[#2b1650]/80 hover:bg-[#a855f7]/35 border border-[#a855f7]/35 text-[#f0e1ff] text-xs font-extrabold shrink-0"
+                <div className="lg:col-span-5">
+                  <SpotlightCard
+                    spotlightColor="rgba(168, 85, 247, 0.28)"
+                    className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/35 p-6 shadow-[0_20px_50px_rgba(18,15,23,0.65)] space-y-5"
                   >
-                    <span>Explorar</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#c084fc]" />
-                  </ReactBitsButton>
-                </div>
-              </SpotlightCard>
-            </div>
-          </div>
-        </div>
-      </section>
+                    <div className="flex items-center justify-between border-b border-[#a855f7]/25 pb-3.5">
+                      <div className="flex items-center gap-2">
+                        <BarChart2 className="w-4 h-4 text-[#c084fc]" />
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-[#f0e1ff]">
+                          Radar Quantitativo • {selectedDayShort}
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#a855f7]/20 text-[#f0e1ff] border border-[#c084fc]/35">
+                        {games.length} Jogos Ativos
+                      </span>
+                    </div>
 
-      {/* ====================================================================
-          3. SECÇÃO PRINCIPAL: JOGOS & ANÁLISES + BOLETIM MÚLTIPLO STICKY
-         ==================================================================== */}
-      <main id="jogos-analises" className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        {aiError && (
-          <div className="mb-6 p-4 rounded-2xl bg-rose-500/15 backdrop-blur-md border border-rose-400/40 flex items-center justify-between gap-3 text-xs text-rose-100">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
-              <span>{aiError}</span>
+                    <div className="grid grid-cols-3 gap-3">
+                      <button
+                        type="button"
+                        onClick={(e) => scrollToSection('futebol', e)}
+                        className="text-left bg-[#2b1650]/45 hover:bg-[#2b1650]/80 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc] rounded-2xl p-3.5 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer"
+                      >
+                        <div className="text-[11px] font-bold text-[#d8c7eb]/80">Futebol ({selectedDayShort})</div>
+                        <div className="text-2xl font-black text-[#c084fc] mt-1">
+                          {footballGames.length}
+                        </div>
+                        <div className="text-[10px] text-[#d8c7eb]/70 mt-0.5">Ver Secção →</div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={(e) => scrollToSection('basquete', e)}
+                        className="text-left bg-[#2b1650]/45 hover:bg-[#2b1650]/80 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc] rounded-2xl p-3.5 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer"
+                      >
+                        <div className="text-[11px] font-bold text-[#d8c7eb]/80">Basquete</div>
+                        <div className="text-2xl font-black text-[#f0e1ff] mt-1">
+                          {basketballGames.length}
+                        </div>
+                        <div className="text-[10px] text-[#c084fc] mt-0.5">Ver Secção →</div>
+                      </button>
+
+                      <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5">
+                        <div className="text-[11px] font-bold text-[#d8c7eb]/80">Confiança Média</div>
+                        <div className="text-2xl font-black text-[#f0e1ff] mt-1">
+                          {Math.round(
+                            games.reduce((acc, g) => acc + g.modelProb, 0) / Math.max(1, games.length)
+                          )}
+                          %
+                        </div>
+                        <div className="text-[10px] text-[#c084fc] mt-0.5">Score Modelo</div>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#120f17]/75 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                      <div className="text-xs text-[#d8c7eb]/80">
+                        <span className="font-bold text-[#f0e1ff] block">Regra Horária WET Ativa:</span>
+                        Futebol dia {selectedDayShort} • NBA/NCAA noite de {selectedDayShort} até madrugada de {nextDayShort}
+                      </div>
+                      <ReactBitsButton
+                        onClick={(e) => scrollToSection('futebol', e)}
+                        className="px-3 py-2 rounded-xl bg-[#2b1650]/80 hover:bg-[#a855f7]/35 border border-[#a855f7]/35 text-[#f0e1ff] text-xs font-extrabold shrink-0"
+                      >
+                        <span>Explorar</span>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-[#c084fc]" />
+                      </ReactBitsButton>
+                    </div>
+                  </SpotlightCard>
+                </div>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setAiError('')}
-              className="p-1 rounded-lg hover:bg-rose-500/20 text-rose-200 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          </section>
         )}
 
-        {/* Seletor de Data da Jornada (Futebol + Noite/Madrugada no Basquete) */}
-        <div className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/30 rounded-3xl p-4 sm:p-5 mb-6 shadow-[0_14px_40px_rgba(18,15,23,0.6)]">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#c084fc]">
-                <Calendar className="w-4 h-4" />
-                <span>Seleção de Dia da Jornada (Horário WET)</span>
-              </div>
-              <p className="text-xs text-[#e6d5ff]/85">
-                <span className="font-bold text-[#f0e1ff]">⚽ Futebol:</span> jogos de{' '}
-                <span className="text-[#c084fc] font-bold">{formatFullDatePT(selectedDate)}</span>
-                {'  •  '}
-                <span className="font-bold text-[#f0e1ff]">🏀 Basquete:</span> noite de{' '}
-                <span className="text-[#c084fc] font-bold">{selectedDayShort}</span> e madrugada/manhã de{' '}
-                <span className="text-[#f0e1ff] font-bold">{nextDayShort}</span>
-              </p>
-            </div>
+        {/* ====================================================================
+            SECÇÕES 2 & 3: FUTEBOL (DEDICADA) OU BASQUETE (DEDICADA) + BOLETIM
+           ==================================================================== */}
+        {(activeSection === 'futebol' || activeSection === 'basquete') && (() => {
+          const isFootballSection = activeSection === 'futebol';
+          const sectionGames = isFootballSection ? filteredFootballGames : filteredBasketballGames;
+          const totalSportGames = isFootballSection ? footballGames.length : basketballGames.length;
+          const sportMarketOptions = isFootballSection
+            ? ['Todos', 'Vencedor / DNB', 'Golos / Pontos', 'Cantos', 'Handicaps']
+            : ['Todos', 'Vencedor / DNB', 'Handicaps', 'Golos / Pontos'];
 
-            <div className="flex flex-wrap items-center gap-2">
-              {quickDateOptions.map((opt) => {
-                const active = selectedDate === opt.id;
-                return (
-                  <ReactBitsButton
-                    key={opt.id}
-                    disabled={isGeneratingDaily}
-                    onClick={() => handleSelectDate(opt.id)}
-                    shimmer={active}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold ${
-                      active
-                        ? 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] shadow-[0_0_22px_rgba(168,85,247,0.45)]'
-                        : 'bg-[#2b1650]/55 hover:bg-[#2b1650]/90 text-[#f0e1ff] border border-[#a855f7]/30'
-                    }`}
-                  >
-                    {opt.label}
-                  </ReactBitsButton>
-                );
-              })}
-
-              <div className="relative flex items-center">
-                <input
-                  type="date"
-                  aria-label="Escolher data personalizada"
-                  value={selectedDate}
-                  disabled={isGeneratingDaily}
-                  onChange={(e) => {
-                    if (e.target.value) handleSelectDate(e.target.value);
-                  }}
-                  className="bg-[#2b1650]/65 hover:bg-[#2b1650]/90 border border-[#c084fc]/40 rounded-xl px-3 py-1.5 text-xs font-extrabold text-[#f0e1ff] outline-none cursor-pointer [color-scheme:dark]"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Cabeçalho da Secção + Filtros */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
-          <div>
-            <span className="text-xs font-extrabold uppercase tracking-widest text-[#c084fc]">
-              Painel Estatístico • Jornada {selectedDayShort}
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-[#f0e1ff] mt-1">
-              Jogos & Análises Selecionadas
-            </h2>
-          </div>
-
-          <AnimatedSegmentedPill
-            value={sportFilter}
-            onChange={setSportFilter}
-            options={[
-              { id: 'Todos', label: `Todos (${games.length})` },
-              {
-                id: 'Futebol',
-                label: `Futebol (${games.filter((g) => g.sport === 'Futebol').length})`,
-                icon: <span>⚽</span>
-              },
-              {
-                id: 'Basquete',
-                label: `Basquete (${games.filter((g) => g.sport === 'Basquete').length})`,
-                icon: <span>🏀</span>
-              }
-            ]}
-          />
-        </div>
-
-        {/* Barra Secundária de Filtros por Mercado */}
-        <div className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 rounded-2xl p-3.5 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-lg">
-          <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#d8c7eb]/80">
-            <Filter className="w-3.5 h-3.5 text-[#c084fc]" />
-            <span>Filtrar Mercado:</span>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {['Todos', 'Vencedor / DNB', 'Handicaps', 'Golos / Pontos', 'Cantos'].map((mkt) => {
-              const active = marketFilter === mkt;
-              return (
-                <ReactBitsButton
-                  key={mkt}
-                  onClick={() => setMarketFilter(mkt)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
-                    active
-                      ? 'bg-[#a855f7]/30 text-[#f0e1ff] border border-[#c084fc]/60 shadow-[0_0_20px_rgba(168,85,247,0.35)]'
-                      : 'bg-[#2b1650]/45 text-[#d8c7eb]/75 border border-[#a855f7]/20 hover:text-[#f0e1ff] hover:border-[#a855f7]/45'
-                  }`}
-                >
-                  {mkt}
-                </ReactBitsButton>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Layout de Website: 2 Colunas de Cartões (8 cols) + Boletim Sticky (4 cols) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Grelha de Jogos (2 colunas em ecrãs médios/grandes) */}
-          <div className="lg:col-span-8">
-            {isGeneratingDaily ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[1, 2, 3, 4].map((n) => (
-                  <div
-                    key={n}
-                    className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 rounded-3xl p-5 animate-pulse space-y-3"
-                  >
-                    <div className="flex justify-between">
-                      <div className="h-5 w-28 bg-[#2b1650]/70 rounded-lg" />
-                      <div className="h-5 w-20 bg-[#2b1650]/70 rounded-lg" />
-                    </div>
-                    <div className="h-6 w-48 bg-[#2b1650]/70 rounded-lg" />
-                    <div className="h-20 w-full bg-[#2b1650]/70 rounded-2xl" />
-                  </div>
-                ))}
-              </div>
-            ) : filteredGames.length === 0 ? (
-              <SpotlightCard className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/30 p-10 text-center space-y-3">
-                <p className="text-sm text-[#d8c7eb]/80">
-                  Nenhum jogo corresponde aos filtros atuais.
-                </p>
-                <ReactBitsButton
-                  onClick={() => {
-                    setSportFilter('Todos');
-                    setMarketFilter('Todos');
-                  }}
-                  className="mx-auto px-4 py-2 rounded-xl bg-[#2b1650]/75 border border-[#a855f7]/35 text-xs font-bold text-[#f0e1ff]"
-                >
-                  Limpar Filtros
-                </ReactBitsButton>
-              </SpotlightCard>
-            ) : (
-              <div
-                key={`${sportFilter}-${marketFilter}`}
-                className="grid grid-cols-1 md:grid-cols-2 gap-4"
-              >
-                {filteredGames.map((game, index) => {
-                  const slipItem = slip.find((item) => item.id === game.id);
-                  const inSlip = Boolean(slipItem);
-                  const isExpanded = Boolean(expandedCards[game.id]);
-
-                  return (
-                    <div
-                      key={game.id}
-                      style={{ animationDelay: `${Math.min(index * 55, 330)}ms` }}
-                      className="rb-stagger-item flex"
-                    >
-                      <SpotlightCard
-                        spotlightColor={
-                          game.sport === 'Futebol'
-                            ? 'rgba(168, 85, 247, 0.25)'
-                            : 'rgba(240, 225, 255, 0.22)'
-                        }
-                        className={`w-full flex flex-col justify-between bg-[#120f17]/75 backdrop-blur-xl border p-5 shadow-[0_14px_38px_rgba(18,15,23,0.55)] ${
-                          inSlip
-                            ? 'border-[#c084fc] shadow-[0_0_30px_rgba(168,85,247,0.3)]'
-                            : 'border-[#a855f7]/25 hover:border-[#c084fc]/55'
-                        }`}
-                      >
-                        <div>
-                          {/* Topo do Cartão */}
-                          <div className="flex items-center justify-between gap-2 mb-3">
-                            <span
-                              className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold uppercase tracking-wide ${
-                                game.sport === 'Futebol'
-                                  ? 'bg-[#a855f7]/20 text-[#f0e1ff] border border-[#c084fc]/35'
-                                  : 'bg-[#2b1650]/85 text-[#e6d5ff] border border-[#a855f7]/40'
-                              }`}
-                            >
-                              {game.sport === 'Futebol' ? '⚽ Futebol' : '🏀 Basquete'}
-                            </span>
-
-                            <div className="flex items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#d8c7eb]/85 bg-[#2b1650]/55 px-2.5 py-1 rounded-xl border border-[#a855f7]/25">
-                                <Clock className="w-3 h-3 text-[#c084fc]" />
-                                {game.time}
-                              </span>
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-[#2b1650]/65 text-[#f0e1ff] border border-[#c084fc]/30">
-                                <Sparkles className="w-3 h-3 text-[#c084fc]" />
-                                {game.modelProb}%
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Competição e Confronto */}
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#d8c7eb]/70 mb-1">
-                            <span className="truncate">{game.competition}</span>
-                            {game.verifiedSource && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#c084fc] bg-[#2b1650]/75 px-2 py-0.5 rounded-md border border-[#a855f7]/30 shrink-0">
-                                <ShieldCheck className="w-3 h-3" />
-                                {game.verifiedSource}
-                              </span>
-                            )}
-                          </div>
-                          <h3 className="text-base sm:text-lg font-black text-[#f0e1ff] tracking-tight mb-3 group-hover:text-white transition-colors duration-200">
-                            {game.match}
-                          </h3>
-
-                          {/* Caixa de Sugestão Principal com Transição Suave e Edição Rápida */}
-                          {editingGameId === game.id ? (
-                            <div className="bg-[#2b1650]/70 backdrop-blur-md border border-[#c084fc] rounded-2xl p-3.5 space-y-2.5 mb-3">
-                              <div className="flex items-center justify-between">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#c084fc]">
-                                  Ajustar Linha / Odd Real da Tua Casa
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingGameId(null)}
-                                  className="text-[#d8c7eb]/70 hover:text-[#f0e1ff] cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                              <div className="flex flex-col sm:flex-row gap-2">
-                                <input
-                                  type="text"
-                                  value={editDraft.selection}
-                                  onChange={(e) =>
-                                    setEditDraft((prev) => ({ ...prev, selection: e.target.value }))
-                                  }
-                                  placeholder="Ex.: BYU Vencedor ou Mais de 156.5 pts"
-                                  className="flex-1 bg-[#120f17]/85 border border-[#a855f7]/40 rounded-xl px-3 py-1.5 text-xs font-bold text-[#f0e1ff] outline-none"
-                                />
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="1.01"
-                                  value={editDraft.odd}
-                                  onChange={(e) =>
-                                    setEditDraft((prev) => ({ ...prev, odd: e.target.value }))
-                                  }
-                                  className="w-24 bg-[#120f17]/85 border border-[#a855f7]/40 rounded-xl px-2.5 py-1.5 text-xs font-black text-[#c084fc] text-right outline-none"
-                                />
-                              </div>
-                              <div className="flex justify-end gap-2">
-                                <ReactBitsButton
-                                  onClick={() => saveEditedGame(game.id)}
-                                  className="px-3 py-1 rounded-xl bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17] text-[11px] font-black"
-                                >
-                                  Guardar Linha
-                                </ReactBitsButton>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 group-hover:border-[#c084fc]/50 transition-colors duration-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 mb-3">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#d8c7eb]/75">
-                                    Sugestão Principal IA
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => startEditingGame(game)}
-                                    title="Ajustar linha ou odd conforme a tua casa de apostas"
-                                    className="text-[10px] font-bold text-[#c084fc] hover:text-[#f0e1ff] underline cursor-pointer"
-                                  >
-                                    Ajustar
-                                  </button>
-                                </div>
-                                <span className="text-xs sm:text-sm font-extrabold text-[#f0e1ff] mt-0.5 block">
-                                  {game.selection}
-                                </span>
-                              </div>
-
-                              <div className="bg-[#120f17]/80 border border-[#a855f7]/35 px-3 py-1.5 rounded-xl text-center shrink-0 transition-transform duration-300 group-hover:scale-105">
-                                <span className="text-[9px] uppercase font-bold text-[#d8c7eb]/70 block">
-                                  Odd
-                                </span>
-                                <span className="text-sm font-black text-[#c084fc]">
-                                  {game.odd.toFixed(2)}
-                                </span>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Ações e Detalhes Estatísticos */}
-                        <div className="space-y-3 pt-2 border-t border-[#a855f7]/20">
-                          <div className="flex items-center justify-between gap-2">
-                            <ReactBitsButton
-                              onClick={() =>
-                                setExpandedCards((prev) => ({ ...prev, [game.id]: !isExpanded }))
-                              }
-                              className="px-2.5 py-1.5 rounded-xl bg-[#2b1650]/55 hover:bg-[#2b1650]/85 border border-[#a855f7]/25 text-[11px] font-bold text-[#d8c7eb] hover:text-[#f0e1ff]"
-                            >
-                              <Bot className="w-3.5 h-3.5 text-[#c084fc]" />
-                              <span>{isExpanded ? 'Ocultar Dados' : 'Dados IA'}</span>
-                              <ChevronDown
-                                className={`w-3.5 h-3.5 transition-transform duration-300 ${
-                                  isExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
-                            </ReactBitsButton>
-
-                            <ReactBitsButton
-                              onClick={() => toggleSlipItem(game, false)}
-                              shimmer={!inSlip}
-                              className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${
-                                inSlip
-                                  ? 'bg-[#a855f7]/30 text-[#f0e1ff] border border-[#c084fc]/60 shadow-[0_0_20px_rgba(168,85,247,0.3)]'
-                                  : 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] shadow-[0_0_22px_rgba(168,85,247,0.35)]'
-                              }`}
-                            >
-                              {inSlip ? (
-                                <>
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#f0e1ff]" />
-                                  <span>No Boletim</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>Adicionar</span>
-                                </>
-                              )}
-                            </ReactBitsButton>
-                          </div>
-
-                          {/* Painel Expansível com Estatísticas & Alternativa Segura */}
-                          {isExpanded && (
-                            <div className="bg-[#120f17]/80 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 space-y-2.5 text-xs rb-stagger-item">
-                              <p className="text-[#f0e1ff] font-bold leading-relaxed">
-                                {game.aiVerdict}
-                              </p>
-
-                              <ul className="space-y-1.5 text-[#e6d5ff]/85">
-                                {game.statsBullets.map((bullet, bIdx) => (
-                                  <li key={bIdx} className="flex items-start gap-2">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#c084fc] mt-1.5 shrink-0" />
-                                    <span>{bullet}</span>
-                                  </li>
-                                ))}
-                              </ul>
-
-                              {game.keyTags?.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5 pt-1">
-                                  {game.keyTags.map((tag) => (
-                                    <span
-                                      key={tag}
-                                      className="px-2 py-0.5 rounded-lg bg-[#2b1650]/70 border border-[#a855f7]/30 text-[10px] font-extrabold text-[#e6d5ff]"
-                                    >
-                                      #{tag}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-
-                              <div className="pt-2 border-t border-[#a855f7]/20 flex items-center justify-between gap-2">
-                                <div>
-                                  <span className="text-[10px] font-extrabold uppercase text-[#c084fc] block">
-                                    Alternativa Segura ({game.safeProb}%)
-                                  </span>
-                                  <span className="text-xs font-bold text-[#f0e1ff]">
-                                    {game.safeSelection} (@{game.safeOdd.toFixed(2)})
-                                  </span>
-                                </div>
-
-                                <ReactBitsButton
-                                  onClick={() => {
-                                    if (!inSlip) {
-                                      toggleSlipItem(game, true);
-                                    } else {
-                                      toggleSafeModeInSlip(game.id);
-                                    }
-                                  }}
-                                  className="px-2.5 py-1.5 rounded-xl bg-[#2b1650]/80 hover:bg-[#a855f7]/35 border border-[#c084fc]/40 text-[11px] font-extrabold text-[#f0e1ff] shrink-0"
-                                >
-                                  <ShieldCheck className="w-3.5 h-3.5 text-[#c084fc]" />
-                                  <span>{inSlip && slipItem?.useSafe ? 'Ativa' : 'Usar Segura'}</span>
-                                </ReactBitsButton>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </SpotlightCard>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Painel Lateral Sticky: Boletim Múltiplo & Auditor IA */}
-          <aside
-            id="boletim-multiplo"
-            className={`lg:col-span-4 lg:sticky lg:top-20 ${
-              mobileSlipOpen
-                ? 'fixed inset-0 z-50 bg-[#120f17]/95 backdrop-blur-xl p-4 overflow-y-auto lg:static lg:bg-transparent lg:p-0'
-                : 'hidden lg:block'
-            }`}
-          >
-            <SpotlightCard
-              spotlightColor="rgba(168, 85, 247, 0.24)"
-              className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/35 shadow-[0_24px_60px_rgba(18,15,23,0.75)]"
+          return (
+            <main
+              id={activeSection}
+              className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 min-h-[calc(100vh-8rem)]"
             >
-              {/* Cabeçalho do Boletim */}
-              <div className="p-4 bg-[#2b1650]/55 border-b border-[#a855f7]/25 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/40 flex items-center justify-center">
-                    <Layers className="w-4 h-4 text-[#c084fc]" />
+              {aiError && (
+                <div className="mb-6 p-4 rounded-2xl bg-rose-500/15 backdrop-blur-md border border-rose-400/40 flex items-center justify-between gap-3 text-xs text-rose-100">
+                  <div className="flex items-center gap-2.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                    <span>{aiError}</span>
                   </div>
-                  <div>
-                    <h3 className="text-sm font-black text-[#f0e1ff]">Boletim & Auditor IA</h3>
-                    <p className="text-[11px] text-[#d8c7eb]/75">
-                      {slip.length} {slip.length === 1 ? 'seleção ativa' : 'seleções ativas'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  {slip.length > 0 && (
-                    <ReactBitsButton
-                      onClick={() => {
-                        setSlip([]);
-                        setSlipAuditResult(null);
-                      }}
-                      className="px-2.5 py-1 rounded-xl text-xs font-bold text-[#d8c7eb]/80 hover:text-rose-200 hover:bg-rose-500/15"
-                    >
-                      Limpar
-                    </ReactBitsButton>
-                  )}
-                  <ReactBitsButton
-                    onClick={() => setMobileSlipOpen(false)}
-                    className="lg:hidden p-1.5 rounded-xl bg-[#2b1650] text-[#f0e1ff]"
+                  <button
+                    type="button"
+                    onClick={() => setAiError('')}
+                    className="p-1 rounded-lg hover:bg-rose-500/20 text-rose-200 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
-                  </ReactBitsButton>
-                </div>
-              </div>
-
-              {/* Perfil de Risco */}
-              {slip.length > 0 && (
-                <div className="px-4 py-2.5 bg-[#120f17]/60 border-b border-[#a855f7]/20 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#d8c7eb]/80">Nível de Exposição:</span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
-                      slipAnalytics.healthColor === 'emerald'
-                        ? 'bg-[#a855f7]/25 text-[#f0e1ff] border border-[#c084fc]/45'
-                        : slipAnalytics.healthColor === 'amber'
-                        ? 'bg-[#2b1650]/80 text-[#e6d5ff] border border-[#a855f7]/45'
-                        : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
-                    }`}
-                  >
-                    {slipAnalytics.health}
-                  </span>
+                  </button>
                 </div>
               )}
 
-              {/* Seleções do Bilhete */}
-              <div className="p-4 space-y-2.5 max-h-[340px] overflow-y-auto">
-                {slip.length === 0 ? (
-                  <div className="py-10 text-center space-y-2">
-                    <Layers className="w-8 h-8 text-[#c084fc]/60 mx-auto" />
-                    <p className="text-sm font-extrabold text-[#f0e1ff]">Boletim Vazio</p>
-                    <p className="text-xs text-[#d8c7eb]/75 max-w-[230px] mx-auto">
-                      Adiciona seleções dos jogos ao lado para calcular a odd combinada e auditar o risco.
-                    </p>
-                  </div>
-                ) : (
-                  slip.map((item) => {
-                    const activeSel = item.useSafe ? item.safeSelection : item.selection;
-                    const activeOdd = item.useSafe ? item.safeOdd : item.odd;
-                    const activeProb = item.useSafe ? item.safeProb : item.modelProb;
-
-                    return (
-                      <div
-                        key={`${item.id}-${item.useSafe ? 'safe' : 'main'}`}
-                        style={{ animationDuration: '300ms' }}
-                        className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc]/50 transition-colors duration-200 rounded-2xl p-3 space-y-2 rb-stagger-item"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-[#120f17]/80 text-[#e6d5ff] border border-[#a855f7]/25">
-                                {item.sport}
-                              </span>
-                              <span className="text-[11px] text-[#d8c7eb]/75">{item.time} WET</span>
-                            </div>
-                            <div className="text-xs font-extrabold text-[#f0e1ff] mt-1">
-                              {item.match}
-                            </div>
-                            <div
-                              className={`text-xs font-bold mt-0.5 ${
-                                item.useSafe ? 'text-[#c084fc]' : 'text-[#f0e1ff]'
-                              }`}
-                            >
-                              {activeSel}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col items-end gap-1">
-                            <ReactBitsButton
-                              onClick={() => removeSlipItem(item.id)}
-                              className="p-1 rounded-lg text-[#d8c7eb]/75 hover:text-rose-300"
-                              title="Remover seleção"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </ReactBitsButton>
-                            <span className="px-2.5 py-0.5 rounded-lg bg-[#120f17]/85 border border-[#c084fc]/35 text-xs font-black text-[#c084fc]">
-                              {activeOdd.toFixed(2)}
-                            </span>
-                            <span className="text-[10px] text-[#d8c7eb]/75">IA {activeProb}%</span>
-                          </div>
-                        </div>
-
-                        <div className="pt-1.5 border-t border-[#a855f7]/20 flex items-center justify-between">
-                          <ReactBitsButton
-                            onClick={() => toggleSafeModeInSlip(item.id)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                              item.useSafe
-                                ? 'bg-[#a855f7]/25 text-[#f0e1ff] border border-[#c084fc]/45'
-                                : 'text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#120f17]/60'
-                            }`}
-                          >
-                            <ArrowRightLeft className="w-3 h-3 text-[#c084fc]" />
-                            <span>
-                              {item.useSafe
-                                ? `Voltar p/ Principal (@${item.odd.toFixed(2)})`
-                                : `Trocar p/ Segura (@${item.safeOdd.toFixed(2)})`}
-                            </span>
-                          </ReactBitsButton>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-
-              {/* Auditoria IA & Alertas Automáticos */}
-              {slip.length > 0 && (
-                <div className="px-4 pb-4 space-y-3">
-                  <ReactBitsButton
-                    onClick={handleAuditSlipWithAI}
-                    disabled={isAuditingSlip}
-                    shimmer={true}
-                    className="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-[#2b1650]/90 via-[#a855f7]/45 to-[#2b1650]/90 hover:from-[#a855f7]/45 hover:to-[#a855f7]/60 border border-[#c084fc]/45 text-[#f0e1ff] text-xs font-extrabold disabled:opacity-60"
-                  >
-                    <Bot
-                      className={`w-4 h-4 text-[#f0e1ff] ${isAuditingSlip ? 'animate-spin' : ''}`}
-                    />
-                    <span>{isAuditingSlip ? 'A Auditar Boletim...' : 'Auditar Boletim com IA'}</span>
-                  </ReactBitsButton>
-
-                  {slipAuditResult && (
-                    <div className="p-3.5 rounded-2xl bg-[#120f17]/85 backdrop-blur-md border border-[#c084fc]/45 space-y-2 text-xs rb-stagger-item">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-extrabold text-[#f0e1ff] flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
-                          Parecer do Auditor IA
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-[#a855f7]/30 text-[#f0e1ff] text-[10px] font-bold border border-[#c084fc]/35">
-                          {slipAuditResult.verdictBadge}
-                        </span>
-                      </div>
-                      <p className="text-[#e6d5ff]/90 leading-relaxed">
-                        {slipAuditResult.overallComment}
-                      </p>
-                      <div className="pt-1.5 border-t border-[#a855f7]/25 space-y-1">
-                        <div className="text-[#c084fc] font-bold">
-                          Ponto sensível:{' '}
-                          <span className="font-normal text-[#e6d5ff]">
-                            {slipAuditResult.weakestLeg}
-                          </span>
-                        </div>
-                        <div className="text-[#f0e1ff] font-bold">
-                          Recomendação:{' '}
-                          <span className="font-normal text-[#e6d5ff]">
-                            {slipAuditResult.actionableTip}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {slipAnalytics.alerts.map((alert, idx) => (
-                    <div
-                      key={idx}
-                      className="p-2.5 rounded-2xl bg-[#2b1650]/65 border border-[#c084fc]/35 text-[#f0e1ff] text-[11px]"
-                    >
-                      <span className="font-extrabold text-[#c084fc]">{alert.title}:</span>{' '}
-                      {alert.message}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Resumo Financeiro da Múltipla */}
-              {slip.length > 0 && (
-                <div className="p-4 bg-[#2b1650]/55 border-t border-[#a855f7]/25 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-[#d8c7eb]/85">Montante (€)</label>
-                    <div className="flex items-center gap-1.5">
-                      {[10, 20, 50].map((val) => (
-                        <ReactBitsButton
-                          key={val}
-                          onClick={() => setStake(val)}
-                          className={`px-2.5 py-1 rounded-xl text-xs font-extrabold ${
-                            stake === val
-                              ? 'bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17]'
-                              : 'bg-[#120f17]/75 text-[#d8c7eb]/80 hover:text-[#f0e1ff] border border-[#a855f7]/25'
-                          }`}
-                        >
-                          {val}€
-                        </ReactBitsButton>
-                      ))}
-                      <input
-                        type="number"
-                        min="1"
-                        value={stake}
-                        onChange={(e) => setStake(Math.max(0, parseFloat(e.target.value) || 0))}
-                        className="w-16 bg-[#120f17]/85 border border-[#a855f7]/35 rounded-xl px-2 py-1 text-right text-sm font-extrabold text-[#f0e1ff] outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 pt-2 border-t border-[#a855f7]/25 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-[#d8c7eb]/80">Odd Combinada:</span>
-                      <span className="font-black text-base text-[#c084fc]">
-                        {slipAnalytics.totalOdd.toFixed(2)}
+              {/* Seletor de Data da Jornada */}
+              <div className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/30 rounded-3xl p-4 sm:p-5 mb-6 shadow-[0_14px_40px_rgba(18,15,23,0.6)]">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#c084fc]">
+                      <Calendar className="w-4 h-4" />
+                      <span>
+                        {isFootballSection
+                          ? `Calendário de Futebol • Dia ${formatFullDatePT(selectedDate)} (WET)`
+                          : `Calendário de Basquete • Noite ${selectedDayShort} & Madrugada ${nextDayShort} (WET)`}
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#d8c7eb]/80">Confiança Combinada IA:</span>
-                      <span className="font-extrabold text-[#f0e1ff]">
-                        {slipAnalytics.combinedProb.toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-[#d8c7eb]/80">Probabilidade Implícita:</span>
-                      <span className="text-[#e6d5ff]/85">
-                        {slipAnalytics.impliedProb.toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center pt-2 border-t border-[#a855f7]/25">
-                      <span className="text-sm font-bold text-[#f0e1ff]">Retorno Potencial:</span>
-                      <span className="text-xl font-black text-[#f0e1ff] drop-shadow-[0_0_12px_rgba(168,85,247,0.55)]">
-                        {slipAnalytics.potentialReturn.toFixed(2)} €
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </SpotlightCard>
-          </aside>
-        </div>
-      </main>
-
-      {/* ====================================================================
-          4. SECÇÃO DEDICADA: ANALISAR JOGO SOB PEDIDO COM IA
-         ==================================================================== */}
-      <ScrollReveal>
-        <section
-          id="analisar-jogo"
-          className="relative z-10 border-t border-[#a855f7]/25 bg-[#120f17]/60 backdrop-blur-md py-12 sm:py-16"
-        >
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-            <SpotlightCard
-              spotlightColor="rgba(168, 85, 247, 0.28)"
-              className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/35 p-6 sm:p-10 shadow-[0_24px_64px_rgba(18,15,23,0.7)]"
-            >
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-                <div className="lg:col-span-5 space-y-3">
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#a855f7]/20 border border-[#c084fc]/35 text-[#f0e1ff] text-xs font-extrabold">
-                    <Bot className="w-3.5 h-3.5 text-[#c084fc]" />
-                    <span>Scouting Sob Pedido</span>
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-[#f0e1ff]">
-                    Analisar Qualquer Confronto com IA
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[#e6d5ff]/80 leading-relaxed">
-                    Escreve o nome de qualquer jogo de Futebol ou Basquete (NBA ou NCAA). A Gemini AI pesquisa estatísticas reais via Google Search e adiciona o relatório diretamente ao painel e ao teu boletim.
-                  </p>
-                </div>
-
-                <form onSubmit={handleAnalyzeCustomMatch} className="lg:col-span-7 space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
-                        Confronto (Futebol ou Basquete) *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={matchQuery}
-                        onChange={(e) => setMatchQuery(e.target.value)}
-                        placeholder="Ex.: USC Trojans vs San Diego"
-                        className="w-full bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
-                        Mercado Preferencial (opcional)
-                      </label>
-                      <input
-                        type="text"
-                        value={matchContext}
-                        onChange={(e) => setMatchContext(e.target.value)}
-                        placeholder="Ex.: Vitória Simples, Cantos ou Handicap"
-                        className="w-full bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#d8c7eb]/75">
-                      <span>Sugestões rápidas:</span>
-                      {['USC Trojans vs San Diego', 'VfB Stuttgart vs Lille', 'Arkansas Razorbacks'].map(
-                        (sample) => (
-                          <button
-                            key={sample}
-                            type="button"
-                            onClick={() => setMatchQuery(sample)}
-                            className="px-2.5 py-1 rounded-lg bg-[#2b1650]/55 hover:bg-[#a855f7]/25 transition-all duration-200 active:scale-95 border border-[#a855f7]/25 text-[#f0e1ff] font-semibold cursor-pointer"
-                          >
-                            {sample}
-                          </button>
-                        )
-                      )}
-                    </div>
-
-                    <ReactBitsButton
-                      type="submit"
-                      disabled={isAnalyzingSingle}
-                      shimmer={true}
-                      className="px-6 py-3 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-xs sm:text-sm font-black shadow-[0_0_28px_rgba(168,85,247,0.42)] hover:shadow-[0_0_38px_rgba(240,225,255,0.4)] disabled:opacity-60"
-                    >
-                      {isAnalyzingSingle ? (
+                    <p className="text-xs text-[#e6d5ff]/85">
+                      {isFootballSection ? (
                         <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>A Pesquisar Estatísticas...</span>
+                          A exibir exclusivamente jogos oficiais de <span className="font-bold text-[#f0e1ff]">Futebol</span> agendados para{' '}
+                          <span className="text-[#c084fc] font-bold">{formatFullDatePT(selectedDate)}</span>.
                         </>
                       ) : (
                         <>
-                          <Sparkles className="w-4 h-4 transition-transform duration-300 group-hover:rotate-12" />
-                          <span>Gerar Relatório & Adicionar</span>
+                          A exibir exclusivamente jogos de <span className="font-bold text-[#f0e1ff]">Basquete (NBA & NCAA)</span> da noite de{' '}
+                          <span className="text-[#c084fc] font-bold">{selectedDayShort}</span> e madrugada/manhã de{' '}
+                          <span className="text-[#f0e1ff] font-bold">{nextDayShort}</span>.
                         </>
                       )}
-                    </ReactBitsButton>
+                    </p>
                   </div>
-                </form>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {quickDateOptions.map((opt) => {
+                      const active = selectedDate === opt.id;
+                      return (
+                        <ReactBitsButton
+                          key={opt.id}
+                          disabled={isGeneratingDaily}
+                          onClick={() => handleSelectDate(opt.id)}
+                          shimmer={active}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold ${
+                            active
+                              ? 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] shadow-[0_0_22px_rgba(168,85,247,0.45)]'
+                              : 'bg-[#2b1650]/55 hover:bg-[#2b1650]/90 text-[#f0e1ff] border border-[#a855f7]/30'
+                          }`}
+                        >
+                          {opt.label}
+                        </ReactBitsButton>
+                      );
+                    })}
+
+                    <div className="relative flex items-center">
+                      <input
+                        type="date"
+                        aria-label="Escolher data personalizada"
+                        value={selectedDate}
+                        disabled={isGeneratingDaily}
+                        onChange={(e) => {
+                          if (e.target.value) handleSelectDate(e.target.value);
+                        }}
+                        className="bg-[#2b1650]/65 hover:bg-[#2b1650]/90 border border-[#c084fc]/40 rounded-xl px-3 py-1.5 text-xs font-extrabold text-[#f0e1ff] outline-none cursor-pointer [color-scheme:dark]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Cabeçalho Exclusivo da Secção + Botão Rápido para Trocar entre Futebol e Basquete */}
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
+                <div>
+                  <span className="text-xs font-extrabold uppercase tracking-widest text-[#c084fc]">
+                    {isFootballSection
+                      ? `Secção Exclusiva de Futebol • ${selectedDayShort}`
+                      : `Secção Exclusiva de Basquete • ${selectedDayShort} / ${nextDayShort}`}
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-black text-[#f0e1ff] mt-1 flex items-center gap-2.5">
+                    <span>{isFootballSection ? '⚽ Futebol — Análises & Linhas' : '🏀 Basquete — NBA & NCAA'}</span>
+                    <span className="text-xs font-black px-2.5 py-1 rounded-full bg-[#2b1650]/80 border border-[#c084fc]/40 text-[#c084fc]">
+                      {totalSportGames} jogos
+                    </span>
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <ReactBitsButton
+                    onClick={() => handleGenerateDailyAIPicks(selectedDate, true)}
+                    disabled={isGeneratingDaily}
+                    className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/70 hover:bg-[#2b1650] border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff] disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#c084fc] ${isGeneratingDaily ? 'animate-spin' : ''}`} />
+                    <span>Atualizar IA</span>
+                  </ReactBitsButton>
+
+                  <ReactBitsButton
+                    onClick={(e) => scrollToSection(isFootballSection ? 'basquete' : 'futebol', e)}
+                    shimmer={true}
+                    className="px-4 py-2 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-xs font-black shadow-[0_0_24px_rgba(168,85,247,0.4)]"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5" />
+                    <span>
+                      {isFootballSection
+                        ? `Ir para Basquete (${basketballGames.length})`
+                        : `Ir para Futebol (${footballGames.length})`}
+                    </span>
+                  </ReactBitsButton>
+                </div>
+              </div>
+
+              {/* Barra Secundária de Filtros por Mercado da Modalidade */}
+              <div className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 rounded-2xl p-3.5 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#d8c7eb]/80">
+                  <Filter className="w-3.5 h-3.5 text-[#c084fc]" />
+                  <span>Filtrar Mercado ({isFootballSection ? 'Futebol' : 'Basquete'}):</span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {sportMarketOptions.map((mkt) => {
+                    const active = marketFilter === mkt;
+                    return (
+                      <ReactBitsButton
+                        key={mkt}
+                        onClick={() => setMarketFilter(mkt)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                          active
+                            ? 'bg-[#a855f7]/30 text-[#f0e1ff] border border-[#c084fc]/60 shadow-[0_0_20px_rgba(168,85,247,0.35)]'
+                            : 'bg-[#2b1650]/45 text-[#d8c7eb]/75 border border-[#a855f7]/20 hover:text-[#f0e1ff] hover:border-[#a855f7]/45'
+                        }`}
+                      >
+                        {mkt}
+                      </ReactBitsButton>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Layout: Grelha de Jogos da Modalidade (8 cols) + Boletim Sticky (4 cols) */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="lg:col-span-8">
+                  {isGeneratingDaily ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {[1, 2, 3, 4].map((n) => (
+                        <div
+                          key={n}
+                          className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 rounded-3xl p-5 animate-pulse space-y-3"
+                        >
+                          <div className="flex justify-between">
+                            <div className="h-5 w-28 bg-[#2b1650]/70 rounded-lg" />
+                            <div className="h-5 w-20 bg-[#2b1650]/70 rounded-lg" />
+                          </div>
+                          <div className="h-6 w-48 bg-[#2b1650]/70 rounded-lg" />
+                          <div className="h-20 w-full bg-[#2b1650]/70 rounded-2xl" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : sectionGames.length === 0 ? (
+                    <SpotlightCard className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/30 p-10 text-center space-y-3">
+                      <p className="text-sm text-[#d8c7eb]/80">
+                        Nenhum jogo de {isFootballSection ? 'Futebol' : 'Basquete'} corresponde ao filtro atual para {selectedDayShort}.
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {marketFilter !== 'Todos' && (
+                          <ReactBitsButton
+                            onClick={() => setMarketFilter('Todos')}
+                            className="px-4 py-2 rounded-xl bg-[#2b1650]/75 border border-[#a855f7]/35 text-xs font-bold text-[#f0e1ff]"
+                          >
+                            Mostrar Todos os Mercados
+                          </ReactBitsButton>
+                        )}
+                        <ReactBitsButton
+                          onClick={() => handleGenerateDailyAIPicks(selectedDate, true)}
+                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17] text-xs font-black"
+                        >
+                          Pesquisar Jogos Reais de {selectedDayShort}
+                        </ReactBitsButton>
+                      </div>
+                    </SpotlightCard>
+                  ) : (
+                    <div
+                      key={`${activeSection}-${marketFilter}`}
+                      className="grid grid-cols-1 md:grid-cols-2 gap-4"
+                    >
+                      {sectionGames.map((game, index) => {
+                        const slipItem = slip.find((item) => item.id === game.id);
+                        const inSlip = Boolean(slipItem);
+                        const isExpanded = Boolean(expandedCards[game.id]);
+
+                        return (
+                          <div
+                            key={game.id}
+                            style={{ animationDelay: `${Math.min(index * 55, 330)}ms` }}
+                            className="rb-stagger-item flex"
+                          >
+                            <SpotlightCard
+                              spotlightColor={
+                                game.sport === 'Futebol'
+                                  ? 'rgba(168, 85, 247, 0.25)'
+                                  : 'rgba(240, 225, 255, 0.22)'
+                              }
+                              className={`w-full flex flex-col justify-between bg-[#120f17]/75 backdrop-blur-xl border p-5 shadow-[0_14px_38px_rgba(18,15,23,0.55)] ${
+                                inSlip
+                                  ? 'border-[#c084fc] shadow-[0_0_30px_rgba(168,85,247,0.3)]'
+                                  : 'border-[#a855f7]/25 hover:border-[#c084fc]/55'
+                              }`}
+                            >
+                              <div>
+                                <div className="flex items-center justify-between gap-2 mb-3">
+                                  <span
+                                    className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold uppercase tracking-wide ${
+                                      game.sport === 'Futebol'
+                                        ? 'bg-[#a855f7]/20 text-[#f0e1ff] border border-[#c084fc]/35'
+                                        : 'bg-[#2b1650]/85 text-[#e6d5ff] border border-[#a855f7]/40'
+                                    }`}
+                                  >
+                                    {game.sport === 'Futebol' ? '⚽ Futebol' : '🏀 Basquete'}
+                                  </span>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#d8c7eb]/85 bg-[#2b1650]/55 px-2.5 py-1 rounded-xl border border-[#a855f7]/25">
+                                      <Clock className="w-3 h-3 text-[#c084fc]" />
+                                      {game.time}
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-extrabold bg-[#2b1650]/65 text-[#f0e1ff] border border-[#c084fc]/30">
+                                      <Sparkles className="w-3 h-3 text-[#c084fc]" />
+                                      {game.modelProb}%
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#d8c7eb]/70 mb-1">
+                                  <span className="truncate">{game.competition}</span>
+                                  {game.verifiedSource && (
+                                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#c084fc] bg-[#2b1650]/75 px-2 py-0.5 rounded-md border border-[#a855f7]/30 shrink-0">
+                                      <ShieldCheck className="w-3 h-3" />
+                                      {game.verifiedSource}
+                                    </span>
+                                  )}
+                                </div>
+                                <h3 className="text-base sm:text-lg font-black text-[#f0e1ff] tracking-tight mb-3 group-hover:text-white transition-colors duration-200">
+                                  {game.match}
+                                </h3>
+
+                                {editingGameId === game.id ? (
+                                  <div className="bg-[#2b1650]/70 backdrop-blur-md border border-[#c084fc] rounded-2xl p-3.5 space-y-2.5 mb-3">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#c084fc]">
+                                        Ajustar Linha / Odd Real da Tua Casa
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingGameId(null)}
+                                        className="text-[#d8c7eb]/70 hover:text-[#f0e1ff] cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                    <div className="flex flex-col sm:flex-row gap-2">
+                                      <input
+                                        type="text"
+                                        value={editDraft.selection}
+                                        onChange={(e) =>
+                                          setEditDraft((prev) => ({
+                                            ...prev,
+                                            selection: e.target.value
+                                          }))
+                                        }
+                                        placeholder="Ex.: BYU Vencedor ou Mais de 156.5 pts"
+                                        className="flex-1 bg-[#120f17]/85 border border-[#a855f7]/40 rounded-xl px-3 py-1.5 text-xs font-bold text-[#f0e1ff] outline-none"
+                                      />
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="1.01"
+                                        value={editDraft.odd}
+                                        onChange={(e) =>
+                                          setEditDraft((prev) => ({ ...prev, odd: e.target.value }))
+                                        }
+                                        className="w-24 bg-[#120f17]/85 border border-[#a855f7]/40 rounded-xl px-2.5 py-1.5 text-xs font-black text-[#c084fc] text-right outline-none"
+                                      />
+                                    </div>
+                                    <div className="flex justify-end gap-2">
+                                      <ReactBitsButton
+                                        onClick={() => saveEditedGame(game.id)}
+                                        className="px-3 py-1 rounded-xl bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17] text-[11px] font-black"
+                                      >
+                                        Guardar Linha
+                                      </ReactBitsButton>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 group-hover:border-[#c084fc]/50 transition-colors duration-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 mb-3">
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#d8c7eb]/75">
+                                          Sugestão Principal IA
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => startEditingGame(game)}
+                                          title="Ajustar linha ou odd conforme a tua casa de apostas"
+                                          className="text-[10px] font-bold text-[#c084fc] hover:text-[#f0e1ff] underline cursor-pointer"
+                                        >
+                                          Ajustar
+                                        </button>
+                                      </div>
+                                      <span className="text-xs sm:text-sm font-extrabold text-[#f0e1ff] mt-0.5 block">
+                                        {game.selection}
+                                      </span>
+                                    </div>
+
+                                    <div className="bg-[#120f17]/80 border border-[#a855f7]/35 px-3 py-1.5 rounded-xl text-center shrink-0 transition-transform duration-300 group-hover:scale-105">
+                                      <span className="text-[9px] uppercase font-bold text-[#d8c7eb]/70 block">
+                                        Odd
+                                      </span>
+                                      <span className="text-sm font-black text-[#c084fc]">
+                                        {game.odd.toFixed(2)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="space-y-3 pt-2 border-t border-[#a855f7]/20">
+                                <div className="flex items-center justify-between gap-2">
+                                  <ReactBitsButton
+                                    onClick={() =>
+                                      setExpandedCards((prev) => ({
+                                        ...prev,
+                                        [game.id]: !isExpanded
+                                      }))
+                                    }
+                                    className="px-2.5 py-1.5 rounded-xl bg-[#2b1650]/55 hover:bg-[#2b1650]/85 border border-[#a855f7]/25 text-[11px] font-bold text-[#d8c7eb] hover:text-[#f0e1ff]"
+                                  >
+                                    <Bot className="w-3.5 h-3.5 text-[#c084fc]" />
+                                    <span>{isExpanded ? 'Ocultar Dados' : 'Dados IA'}</span>
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform duration-300 ${
+                                        isExpanded ? 'rotate-180' : ''
+                                      }`}
+                                    />
+                                  </ReactBitsButton>
+
+                                  <ReactBitsButton
+                                    onClick={() => toggleSlipItem(game, false)}
+                                    shimmer={!inSlip}
+                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${
+                                      inSlip
+                                        ? 'bg-[#a855f7]/30 text-[#f0e1ff] border border-[#c084fc]/60 shadow-[0_0_20px_rgba(168,85,247,0.3)]'
+                                        : 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] shadow-[0_0_22px_rgba(168,85,247,0.35)]'
+                                    }`}
+                                  >
+                                    {inSlip ? (
+                                      <>
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-[#f0e1ff]" />
+                                        <span>No Boletim</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>Adicionar</span>
+                                      </>
+                                    )}
+                                  </ReactBitsButton>
+                                </div>
+
+                                {isExpanded && (
+                                  <div className="bg-[#120f17]/80 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 space-y-2.5 text-xs rb-stagger-item">
+                                    <p className="text-[#f0e1ff] font-bold leading-relaxed">
+                                      {game.aiVerdict}
+                                    </p>
+
+                                    <ul className="space-y-1.5 text-[#e6d5ff]/85">
+                                      {game.statsBullets.map((bullet, bIdx) => (
+                                        <li key={bIdx} className="flex items-start gap-2">
+                                          <span className="w-1.5 h-1.5 rounded-full bg-[#c084fc] mt-1.5 shrink-0" />
+                                          <span>{bullet}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+
+                                    {game.keyTags?.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5 pt-1">
+                                        {game.keyTags.map((tag) => (
+                                          <span
+                                            key={tag}
+                                            className="px-2 py-0.5 rounded-lg bg-[#2b1650]/70 border border-[#a855f7]/30 text-[10px] font-extrabold text-[#e6d5ff]"
+                                          >
+                                            #{tag}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    <div className="pt-2 border-t border-[#a855f7]/20 flex items-center justify-between gap-2">
+                                      <div>
+                                        <span className="text-[10px] font-extrabold uppercase text-[#c084fc] block">
+                                          Alternativa Segura ({game.safeProb}%)
+                                        </span>
+                                        <span className="text-xs font-bold text-[#f0e1ff]">
+                                          {game.safeSelection} (@{game.safeOdd.toFixed(2)})
+                                        </span>
+                                      </div>
+
+                                      <ReactBitsButton
+                                        onClick={() => {
+                                          if (!inSlip) {
+                                            toggleSlipItem(game, true);
+                                          } else {
+                                            toggleSafeModeInSlip(game.id);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-xl bg-[#2b1650]/80 hover:bg-[#a855f7]/35 border border-[#c084fc]/40 text-[11px] font-extrabold text-[#f0e1ff] shrink-0"
+                                      >
+                                        <ShieldCheck className="w-3.5 h-3.5 text-[#c084fc]" />
+                                        <span>
+                                          {inSlip && slipItem?.useSafe ? 'Ativa' : 'Usar Segura'}
+                                        </span>
+                                      </ReactBitsButton>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </SpotlightCard>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Painel Lateral Sticky: Boletim Múltiplo & Auditor IA */}
+                <aside
+                  id="boletim-multiplo"
+                  className="lg:col-span-4 lg:sticky lg:top-20 hidden lg:block"
+                >
+                  <SpotlightCard
+                    spotlightColor="rgba(168, 85, 247, 0.24)"
+                    className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/35 shadow-[0_24px_60px_rgba(18,15,23,0.75)]"
+                  >
+                    <div className="p-4 bg-[#2b1650]/55 border-b border-[#a855f7]/25 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/40 flex items-center justify-center">
+                          <Layers className="w-4 h-4 text-[#c084fc]" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-black text-[#f0e1ff]">Boletim & Auditor IA</h3>
+                          <p className="text-[11px] text-[#d8c7eb]/75">
+                            {slip.length} {slip.length === 1 ? 'seleção ativa' : 'seleções ativas'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {slip.length > 0 && (
+                        <ReactBitsButton
+                          onClick={() => {
+                            setSlip([]);
+                            setSlipAuditResult(null);
+                          }}
+                          className="px-2.5 py-1 rounded-xl text-xs font-bold text-[#d8c7eb]/80 hover:text-rose-200 hover:bg-rose-500/15"
+                        >
+                          Limpar
+                        </ReactBitsButton>
+                      )}
+                    </div>
+
+                    {slip.length > 0 && (
+                      <div className="px-4 py-2.5 bg-[#120f17]/60 border-b border-[#a855f7]/20 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-[#d8c7eb]/80">
+                          Nível de Exposição:
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
+                            slipAnalytics.healthColor === 'emerald'
+                              ? 'bg-[#a855f7]/25 text-[#f0e1ff] border border-[#c084fc]/45'
+                              : slipAnalytics.healthColor === 'amber'
+                              ? 'bg-[#2b1650]/80 text-[#e6d5ff] border border-[#a855f7]/45'
+                              : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                          }`}
+                        >
+                          {slipAnalytics.health}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="p-4 space-y-2.5 max-h-[340px] overflow-y-auto">
+                      {slip.length === 0 ? (
+                        <div className="py-10 text-center space-y-2">
+                          <Layers className="w-8 h-8 text-[#c084fc]/60 mx-auto" />
+                          <p className="text-sm font-extrabold text-[#f0e1ff]">Boletim Vazio</p>
+                          <p className="text-xs text-[#d8c7eb]/75 max-w-[230px] mx-auto">
+                            Adiciona seleções de Futebol ou Basquete para calcular a odd combinada e auditar o risco.
+                          </p>
+                        </div>
+                      ) : (
+                        slip.map((item) => {
+                          const activeSel = item.useSafe ? item.safeSelection : item.selection;
+                          const activeOdd = item.useSafe ? item.safeOdd : item.odd;
+                          const activeProb = item.useSafe ? item.safeProb : item.modelProb;
+
+                          return (
+                            <div
+                              key={`${item.id}-${item.useSafe ? 'safe' : 'main'}`}
+                              style={{ animationDuration: '300ms' }}
+                              className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc]/50 transition-colors duration-200 rounded-2xl p-3 space-y-2 rb-stagger-item"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md bg-[#120f17]/80 text-[#e6d5ff] border border-[#a855f7]/25">
+                                      {item.sport}
+                                    </span>
+                                    <span className="text-[11px] text-[#d8c7eb]/75">
+                                      {item.time} WET
+                                    </span>
+                                  </div>
+                                  <div className="text-xs font-extrabold text-[#f0e1ff] mt-1">
+                                    {item.match}
+                                  </div>
+                                  <div
+                                    className={`text-xs font-bold mt-0.5 ${
+                                      item.useSafe ? 'text-[#c084fc]' : 'text-[#f0e1ff]'
+                                    }`}
+                                  >
+                                    {activeSel}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col items-end gap-1">
+                                  <ReactBitsButton
+                                    onClick={() => removeSlipItem(item.id)}
+                                    className="p-1 rounded-lg text-[#d8c7eb]/75 hover:text-rose-300"
+                                    title="Remover seleção"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </ReactBitsButton>
+                                  <span className="px-2.5 py-0.5 rounded-lg bg-[#120f17]/85 border border-[#c084fc]/35 text-xs font-black text-[#c084fc]">
+                                    {activeOdd.toFixed(2)}
+                                  </span>
+                                  <span className="text-[10px] text-[#d8c7eb]/75">
+                                    IA {activeProb}%
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="pt-1.5 border-t border-[#a855f7]/20 flex items-center justify-between">
+                                <ReactBitsButton
+                                  onClick={() => toggleSafeModeInSlip(item.id)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                                    item.useSafe
+                                      ? 'bg-[#a855f7]/25 text-[#f0e1ff] border border-[#c084fc]/45'
+                                      : 'text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#120f17]/60'
+                                  }`}
+                                >
+                                  <ArrowRightLeft className="w-3 h-3 text-[#c084fc]" />
+                                  <span>
+                                    {item.useSafe
+                                      ? `Voltar p/ Principal (@${item.odd.toFixed(2)})`
+                                      : `Trocar p/ Segura (@${item.safeOdd.toFixed(2)})`}
+                                  </span>
+                                </ReactBitsButton>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {slip.length > 0 && (
+                      <div className="px-4 pb-4 space-y-3">
+                        <ReactBitsButton
+                          onClick={handleAuditSlipWithAI}
+                          disabled={isAuditingSlip}
+                          shimmer={true}
+                          className="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-[#2b1650]/90 via-[#a855f7]/45 to-[#2b1650]/90 hover:from-[#a855f7]/45 hover:to-[#a855f7]/60 border border-[#c084fc]/45 text-[#f0e1ff] text-xs font-extrabold disabled:opacity-60"
+                        >
+                          <Bot
+                            className={`w-4 h-4 text-[#f0e1ff] ${
+                              isAuditingSlip ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>
+                            {isAuditingSlip ? 'A Auditar Boletim...' : 'Auditar Boletim com IA'}
+                          </span>
+                        </ReactBitsButton>
+
+                        {slipAuditResult && (
+                          <div className="p-3.5 rounded-2xl bg-[#120f17]/85 backdrop-blur-md border border-[#c084fc]/45 space-y-2 text-xs rb-stagger-item">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-extrabold text-[#f0e1ff] flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
+                                Parecer do Auditor IA
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-[#a855f7]/30 text-[#f0e1ff] text-[10px] font-bold border border-[#c084fc]/35">
+                                {slipAuditResult.verdictBadge}
+                              </span>
+                            </div>
+                            <p className="text-[#e6d5ff]/90 leading-relaxed">
+                              {slipAuditResult.overallComment}
+                            </p>
+                            <div className="pt-1.5 border-t border-[#a855f7]/25 space-y-1">
+                              <div className="text-[#c084fc] font-bold">
+                                Ponto sensível:{' '}
+                                <span className="font-normal text-[#e6d5ff]">
+                                  {slipAuditResult.weakestLeg}
+                                </span>
+                              </div>
+                              <div className="text-[#f0e1ff] font-bold">
+                                Recomendação:{' '}
+                                <span className="font-normal text-[#e6d5ff]">
+                                  {slipAuditResult.actionableTip}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {slipAnalytics.alerts.map((alert, idx) => (
+                          <div
+                            key={idx}
+                            className="p-2.5 rounded-2xl bg-[#2b1650]/65 border border-[#c084fc]/35 text-[#f0e1ff] text-[11px]"
+                          >
+                            <span className="font-extrabold text-[#c084fc]">{alert.title}:</span>{' '}
+                            {alert.message}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {slip.length > 0 && (
+                      <div className="p-4 bg-[#2b1650]/55 border-t border-[#a855f7]/25 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-bold text-[#d8c7eb]/85">Montante (€)</label>
+                          <div className="flex items-center gap-1.5">
+                            {[10, 20, 50].map((val) => (
+                              <ReactBitsButton
+                                key={val}
+                                onClick={() => setStake(val)}
+                                className={`px-2.5 py-1 rounded-xl text-xs font-extrabold ${
+                                  stake === val
+                                    ? 'bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17]'
+                                    : 'bg-[#120f17]/75 text-[#d8c7eb]/80 hover:text-[#f0e1ff] border border-[#a855f7]/25'
+                                }`}
+                              >
+                                {val}€
+                              </ReactBitsButton>
+                            ))}
+                            <input
+                              type="number"
+                              min="1"
+                              value={stake}
+                              onChange={(e) =>
+                                setStake(Math.max(0, parseFloat(e.target.value) || 0))
+                              }
+                              className="w-16 bg-[#120f17]/85 border border-[#a855f7]/35 rounded-xl px-2 py-1 text-right text-sm font-extrabold text-[#f0e1ff] outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5 pt-2 border-t border-[#a855f7]/25 text-xs">
+                          <div className="flex justify-between">
+                            <span className="text-[#d8c7eb]/80">Odd Combinada:</span>
+                            <span className="font-black text-base text-[#c084fc]">
+                              {slipAnalytics.totalOdd.toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#d8c7eb]/80">Confiança Combinada IA:</span>
+                            <span className="font-extrabold text-[#f0e1ff]">
+                              {slipAnalytics.combinedProb.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#d8c7eb]/80">Probabilidade Implícita:</span>
+                            <span className="text-[#e6d5ff]/85">
+                              {slipAnalytics.impliedProb.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center pt-2 border-t border-[#a855f7]/25">
+                            <span className="text-sm font-bold text-[#f0e1ff]">
+                              Retorno Potencial:
+                            </span>
+                            <span className="text-xl font-black text-[#f0e1ff] drop-shadow-[0_0_12px_rgba(168,85,247,0.55)]">
+                              {slipAnalytics.potentialReturn.toFixed(2)} €
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </SpotlightCard>
+                </aside>
+              </div>
+            </main>
+          );
+        })()}
+
+        {/* ====================================================================
+            SECÇÃO 4: ANALISAR JOGO SOB PEDIDO COM IA
+           ==================================================================== */}
+        {activeSection === 'analisar-jogo' && (
+          <section
+            id="analisar-jogo"
+            className="min-h-[calc(100vh-8rem)] flex items-center border-t border-[#a855f7]/25 bg-[#120f17]/60 backdrop-blur-md py-12 sm:py-16"
+          >
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+              <SpotlightCard
+                spotlightColor="rgba(168, 85, 247, 0.28)"
+                className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/35 p-6 sm:p-10 shadow-[0_24px_64px_rgba(18,15,23,0.7)]"
+              >
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                  <div className="lg:col-span-5 space-y-3">
+                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#a855f7]/20 border border-[#c084fc]/35 text-[#f0e1ff] text-xs font-extrabold">
+                      <Bot className="w-3.5 h-3.5 text-[#c084fc]" />
+                      <span>Scouting Sob Pedido</span>
+                    </div>
+                    <h2 className="text-2xl sm:text-3xl font-black text-[#f0e1ff]">
+                      Analisar Qualquer Confronto com IA
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#e6d5ff]/80 leading-relaxed">
+                      Escreve o nome de qualquer jogo de Futebol ou Basquete (NBA ou NCAA). A Gemini AI pesquisa estatísticas reais via Google Search e encaminha-te automaticamente para a respetiva secção.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleAnalyzeCustomMatch} className="lg:col-span-7 space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
+                          Confronto (Futebol ou Basquete) *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={matchQuery}
+                          onChange={(e) => setMatchQuery(e.target.value)}
+                          placeholder="Ex.: Celtics vs Spurs ou Benfica vs Sporting"
+                          className="w-full bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
+                          Mercado Preferencial (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={matchContext}
+                          onChange={(e) => setMatchContext(e.target.value)}
+                          placeholder="Ex.: Vitória Simples, Cantos ou Handicap"
+                          className="w-full bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#d8c7eb]/75">
+                        <span>Sugestões rápidas:</span>
+                        {['Boston Celtics vs San Antonio Spurs', 'Real Madrid vs Arsenal', 'Duke Blue Devils'].map(
+                          (sample) => (
+                            <button
+                              key={sample}
+                              type="button"
+                              onClick={() => setMatchQuery(sample)}
+                              className="px-2.5 py-1 rounded-lg bg-[#2b1650]/55 hover:bg-[#a855f7]/25 transition-all duration-200 active:scale-95 border border-[#a855f7]/25 text-[#f0e1ff] font-semibold cursor-pointer"
+                            >
+                              {sample}
+                            </button>
+                          )
+                        )}
+                      </div>
+
+                      <ReactBitsButton
+                        type="submit"
+                        disabled={isAnalyzingSingle}
+                        shimmer={true}
+                        className="px-6 py-3 rounded-2xl bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] text-xs sm:text-sm font-black shadow-[0_0_28px_rgba(168,85,247,0.42)] hover:shadow-[0_0_38px_rgba(240,225,255,0.4)] disabled:opacity-60"
+                      >
+                        {isAnalyzingSingle ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin" />
+                            <span>A Pesquisar Estatísticas...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles className="w-4 h-4 transition-transform duration-300 group-hover:rotate-12" />
+                            <span>Gerar Relatório & Adicionar</span>
+                          </>
+                        )}
+                      </ReactBitsButton>
+                    </div>
+                  </form>
+                </div>
+              </SpotlightCard>
+            </div>
+          </section>
+        )}
+
+        {/* ====================================================================
+            SECÇÃO 5: METODOLOGIA & PROTEÇÃO DE RISCO
+           ==================================================================== */}
+        {activeSection === 'como-funciona' && (
+          <section
+            id="como-funciona"
+            className="min-h-[calc(100vh-8rem)] flex items-center border-t border-[#a855f7]/20 bg-[#120f17]/50 backdrop-blur-sm py-12 sm:py-16"
+          >
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 w-full">
+              <div className="max-w-2xl">
+                <span className="text-xs font-extrabold uppercase tracking-widest text-[#c084fc]">
+                  Arquitetura de Decisão
+                </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-[#f0e1ff] mt-1">
+                  Metodologia & Proteção de Risco
+                </h2>
+                <p className="text-xs sm:text-sm text-[#e6d5ff]/80 mt-2 leading-relaxed">
+                  Cada sugestão apresentada no portal segue três camadas de validação estatística para reduzir variância em apostas simples e múltiplas.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                <SpotlightCard
+                  spotlightColor="rgba(168, 85, 247, 0.24)"
+                  className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+                    <Compass className="w-5 h-5 text-[#c084fc]" />
+                  </div>
+                  <h3 className="text-base font-black text-[#f0e1ff]">
+                    1. Pesquisa em Tempo Real
+                  </h3>
+                  <p className="text-xs text-[#e6d5ff]/80 leading-relaxed">
+                    O motor Gemini consulta relatórios atualizados de lesões, calendário, descansos acumulados e tendências de golos/cantos antes de emitir qualquer leitura.
+                  </p>
+                </SpotlightCard>
+
+                <SpotlightCard
+                  spotlightColor="rgba(240, 225, 255, 0.18)"
+                  className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-[#2b1650]/80 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+                    <Sliders className="w-5 h-5 text-[#f0e1ff]" />
+                  </div>
+                  <h3 className="text-base font-black text-[#f0e1ff]">
+                    2. Linhas Alternativas Seguras
+                  </h3>
+                  <p className="text-xs text-[#e6d5ff]/80 leading-relaxed">
+                    Para cada entrada principal (como handicaps esticados ou linhas altas de cantos), o sistema calcula uma alternativa protegida com maior taxa de acerto.
+                  </p>
+                </SpotlightCard>
+
+                <SpotlightCard
+                  spotlightColor="rgba(168, 85, 247, 0.24)"
+                  className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
+                >
+                  <div className="w-11 h-11 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+                    <Shield className="w-5 h-5 text-[#c084fc]" />
+                  </div>
+                  <h3 className="text-base font-black text-[#f0e1ff]">
+                    3. Auditoria de Múltiplas
+                  </h3>
+                  <p className="text-xs text-[#e6d5ff]/80 leading-relaxed">
+                    O boletim lateral deteta acumulação excessiva de pernas, sobreposição de horários e odds curtas que aumentam o risco sem compensação proporcional.
+                  </p>
+                </SpotlightCard>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Drawer Mobile do Boletim */}
+        {mobileSlipOpen && (
+          <div className="fixed inset-0 z-50 bg-[#120f17]/95 backdrop-blur-xl p-4 overflow-y-auto lg:hidden">
+            <SpotlightCard
+              spotlightColor="rgba(168, 85, 247, 0.24)"
+              className="bg-[#120f17]/90 border border-[#a855f7]/35 shadow-2xl max-w-lg mx-auto"
+            >
+              <div className="p-4 bg-[#2b1650]/55 border-b border-[#a855f7]/25 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Layers className="w-4 h-4 text-[#c084fc]" />
+                  <h3 className="text-sm font-black text-[#f0e1ff]">
+                    Boletim ({slip.length})
+                  </h3>
+                </div>
+                <ReactBitsButton
+                  onClick={() => setMobileSlipOpen(false)}
+                  className="p-1.5 rounded-xl bg-[#2b1650] text-[#f0e1ff]"
+                >
+                  <X className="w-4 h-4" />
+                </ReactBitsButton>
+              </div>
+
+              <div className="p-4 space-y-2.5">
+                {slip.length === 0 ? (
+                  <p className="text-xs text-center text-[#d8c7eb]/75 py-8">
+                    Boletim vazio. Adiciona jogos nas secções de Futebol ou Basquete.
+                  </p>
+                ) : (
+                  <>
+                    {slip.map((item) => {
+                      const activeSel = item.useSafe ? item.safeSelection : item.selection;
+                      const activeOdd = item.useSafe ? item.safeOdd : item.odd;
+                      return (
+                        <div
+                          key={`mob-${item.id}`}
+                          className="bg-[#2b1650]/50 border border-[#a855f7]/25 rounded-2xl p-3 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <div className="text-xs font-extrabold text-[#f0e1ff]">{item.match}</div>
+                            <div className="text-xs text-[#c084fc] font-bold">{activeSel}</div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-1 rounded-lg bg-[#120f17] text-xs font-black text-[#c084fc]">
+                              {activeOdd.toFixed(2)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeSlipItem(item.id)}
+                              className="p-1 text-rose-300"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <div className="pt-3 border-t border-[#a855f7]/25 flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#f0e1ff]">
+                        Odd Total: <strong className="text-[#c084fc]">{slipAnalytics.totalOdd.toFixed(2)}</strong>
+                      </span>
+                      <span className="font-black text-base text-[#f0e1ff]">
+                        {slipAnalytics.potentialReturn.toFixed(2)} €
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
             </SpotlightCard>
           </div>
-        </section>
-      </ScrollReveal>
-
-      {/* ====================================================================
-          5. SECÇÃO EDITORIAL: METODOLOGIA & PROTEÇÃO DE RISCO
-         ==================================================================== */}
-      <ScrollReveal delay={80}>
-        <section
-          id="como-funciona"
-          className="relative z-10 border-t border-[#a855f7]/20 bg-[#120f17]/50 backdrop-blur-sm py-12 sm:py-16"
-        >
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-            <div className="max-w-2xl">
-              <span className="text-xs font-extrabold uppercase tracking-widest text-[#c084fc]">
-                Arquitetura de Decisão
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-black text-[#f0e1ff] mt-1">
-                Metodologia & Proteção de Risco
-              </h2>
-              <p className="text-xs sm:text-sm text-[#e6d5ff]/80 mt-2 leading-relaxed">
-                Cada sugestão apresentada no portal segue três camadas de validação estatística para reduzir variância em apostas simples e múltiplas.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <SpotlightCard
-                spotlightColor="rgba(168, 85, 247, 0.24)"
-                className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
-                  <Compass className="w-5 h-5 text-[#c084fc]" />
-                </div>
-                <h3 className="text-base font-black text-[#f0e1ff]">
-                  1. Pesquisa em Tempo Real
-                </h3>
-                <p className="text-xs text-[#e6d5ff]/80 leading-relaxed">
-                  O motor Gemini consulta relatórios atualizados de lesões, calendário, descansos acumulados e tendências de golos/cantos antes de emitir qualquer leitura.
-                </p>
-              </SpotlightCard>
-
-              <SpotlightCard
-                spotlightColor="rgba(240, 225, 255, 0.18)"
-                className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-[#2b1650]/80 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
-                  <Sliders className="w-5 h-5 text-[#f0e1ff]" />
-                </div>
-                <h3 className="text-base font-black text-[#f0e1ff]">
-                  2. Linhas Alternativas Seguras
-                </h3>
-                <p className="text-xs text-[#e6d5ff]/80 leading-relaxed">
-                  Para cada entrada principal (como handicaps esticados ou linhas altas de cantos), o sistema calcula uma alternativa protegida com maior taxa de acerto.
-                </p>
-              </SpotlightCard>
-
-              <SpotlightCard
-                spotlightColor="rgba(168, 85, 247, 0.24)"
-                className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
-              >
-                <div className="w-11 h-11 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
-                  <Shield className="w-5 h-5 text-[#c084fc]" />
-                </div>
-                <h3 className="text-base font-black text-[#f0e1ff]">
-                  3. Auditoria de Múltiplas
-                </h3>
-                <p className="text-xs text-[#e6d5ff]/80 leading-relaxed">
-                  O boletim lateral deteta acumulação excessiva de pernas, sobreposição de horários e odds curtas que aumentam o risco sem compensação proporcional.
-                </p>
-              </SpotlightCard>
-            </div>
-          </div>
-        </section>
-      </ScrollReveal>
+        )}
+      </div>
 
       {/* ====================================================================
           6. FOOTER INSTITUCIONAL DE WEBSITE
