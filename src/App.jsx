@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 
 // ============================================================================
-// SHADER TRANSITION (LIQUID PURPLE WEBGL2 NAVIER-STOKES TRANSITION)
+// SHADER TRANSITION (LIQUID PURPLE WEBGL2 NAVIER-STOKES TRANSITION - SHARP)
 // ============================================================================
 
 const LIQ_VERTEX = `#version 300 es
@@ -502,13 +502,6 @@ float soft(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
-float swell(vec2 p, float layer) {
-  float t = uTime * 0.16;
-  vec2 a = p * 1.7 + vec2(layer * 3.7 + 1.3, t);
-  vec2 b = mat2(0.8, -0.6, 0.6, 0.8) * p * 3.1 + vec2(-t * 1.2, layer * 5.1 + 4.2);
-  return soft(a) * 0.65 + soft(b) * 0.35;
-}
-
 vec2 carried(vec2 uv) {
   vec2 shift = texture(uWarp, vec2(uv.x, 1.0 - uv.y)).xy;
   float size = max(length(shift), 1e-5);
@@ -528,21 +521,15 @@ float field(vec2 uv, float q, float reveal, float layer) {
     if (uSim == 1) {
       body = q * (far + lobe + 0.05) - length(rel - carried(uv)) - 0.004;
     } else {
-      float n = swell(vec2(uv.x * aspect, uv.y), layer) * (1.0 - exp(-d / 0.09));
-      body = q * (far + lobe + 0.05) - lobe * 0.75 * n - d - 0.004;
+      body = q * (far + lobe + 0.05) - d - 0.004;
     }
     return reveal < 0.5 ? body : -body;
   }
   return 0.0;
 }
 
-float speedOf(float q) {
-  return sin(PI * clamp(q, 0.0, 1.0));
-}
-
 float coverage(float f, float q, float stretch) {
-  float blur = speedOf(q) * uSoft * 0.005;
-  float w = max(fwidth(f), 1e-5) * 0.75 + blur * stretch;
+  float w = max(fwidth(f), 1e-5) * 0.45 * stretch;
   return smoothstep(-w, w, f);
 }
 
@@ -567,18 +554,14 @@ void main() {
   float ca = coverage(fa, qa, sa);
   float cb = coverage(fb, qb, sb);
   float da = fa / sa;
-  float db = fb / sb;
   float moving = step(0.001, qa) * step(qa, 0.999);
-  float shadeA = exp(-max(-da, 0.0) * px / 46.0) * 0.32 * moving;
-  float shadeB = exp(-max(-db, 0.0) * px / 22.0) * 0.3 * step(0.001, qb);
-  float rim = exp(-pow(da * px / 1.1, 2.0)) * 0.28 * moving;
+  float rim = exp(-pow(da * px / 0.85, 2.0)) * 0.36 * moving;
 
-  vec3 a = mix(uA * (1.0 - shadeB), vec3(0.94, 0.88, 1.0), rim);
+  vec3 a = mix(uA, vec3(0.96, 0.9, 1.0), rim);
   vec3 b = uB;
 
   vec3 col = a * ca * (1.0 - cb) + b * cb;
   float alpha = ca * (1.0 - cb) + cb;
-  alpha += shadeA * (1.0 - alpha);
 
   col = clamp(col, 0.0, 1.0);
   outColor = vec4(min(col, vec3(alpha)), alpha);
@@ -591,10 +574,10 @@ function ShaderTransitionOverlay({
   controllerRef,
   contentRef,
   colors = ['#a855f7', '#2b1650'],
-  duration = 1.35,
+  duration = 1.25,
   layerDelay = 0.28,
-  softness = 1,
-  depth = 1
+  softness = 0,
+  depth = 0.35
 }) {
   const canvasRef = useRef(null);
   const live = useRef({ colors, duration, layerDelay, softness, depth });
@@ -696,7 +679,7 @@ function ShaderTransitionOverlay({
       gl.uniform1f(u.uTime, (performance.now() - start) / 1000);
       gl.uniform1i(u.uEffect, 0);
       gl.uniform1f(u.uLag, Math.min(0.6, Math.max(0, l.layerDelay)));
-      gl.uniform1f(u.uSoft, Math.max(0, l.softness));
+      gl.uniform1f(u.uSoft, 0);
       gl.uniform1f(u.uPixel, 1 / Math.min(2, window.devicePixelRatio || 1));
       gl.uniform1i(u.uFill, 0);
       const sim = state.sim && liquid ? liquid : null;
@@ -756,7 +739,7 @@ function ShaderTransitionOverlay({
         state.origin = originOf(options.origin);
         state.dir = options.direction === 'back' ? -1 : 1;
         const total = Math.max(0.5, live.current.duration);
-        const hold = Math.min(0.14, total * 0.08);
+        const hold = Math.min(0.12, total * 0.08);
         const half = (total - hold) / 2;
         const content = contentRef?.current;
         const depthVal = live.current.depth;
@@ -786,16 +769,17 @@ function ShaderTransitionOverlay({
 
         canvas.style.visibility = 'visible';
         if (content && depthVal > 0) {
-          content.style.transition = `transform ${half}s cubic-bezier(0.6, 0, 0.4, 1), filter ${half}s cubic-bezier(0.6, 0, 0.4, 1)`;
-          content.style.transform = `scale(${1 - 0.03 * depthVal})`;
-          content.style.filter = `brightness(${1 - 0.25 * depthVal})`;
+          content.style.transition = `transform ${half}s cubic-bezier(0.6, 0, 0.4, 1)`;
+          content.style.transform = `scale(${1 - 0.02 * depthVal})`;
+          content.style.filter = 'none';
         }
 
         await animate(0, half, pour(0));
 
         if (content && depthVal > 0) {
           content.style.transition = 'none';
-          content.style.transform = `scale(${1 + 0.03 * depthVal})`;
+          content.style.transform = `scale(${1 + 0.02 * depthVal})`;
+          content.style.filter = 'none';
         }
 
         await update();
@@ -809,9 +793,9 @@ function ShaderTransitionOverlay({
 
         if (content && depthVal > 0) {
           content.getBoundingClientRect();
-          content.style.transition = `transform ${half * 1.1}s cubic-bezier(0.2, 0.7, 0.2, 1), filter ${half}s ease`;
+          content.style.transition = `transform ${half * 1.1}s cubic-bezier(0.2, 0.7, 0.2, 1)`;
           content.style.transform = 'scale(1)';
-          content.style.filter = 'brightness(1)';
+          content.style.filter = 'none';
         }
 
         await animate(1, half, pour(1));
@@ -821,7 +805,7 @@ function ShaderTransitionOverlay({
         if (content) {
           content.style.transition = '';
           content.style.transform = '';
-          content.style.filter = '';
+          content.style.filter = 'none';
         }
         busy = false;
       }
@@ -1248,14 +1232,14 @@ function ScrollProgressBar() {
   return (
     <div
       aria-hidden="true"
-      className="fixed top-0 left-0 right-0 z-50 h-[3px] bg-[#120f17]/75 pointer-events-none"
+      className="fixed top-0 left-0 right-0 z-50 h-[3px] bg-[#120f17] pointer-events-none"
     >
       <div
         style={{
           width: `${progress}%`,
           transition: 'width 130ms cubic-bezier(0.22, 1, 0.36, 1)'
         }}
-        className="h-full bg-gradient-to-r from-[#2b1650] via-[#a855f7] to-[#f0e1ff] shadow-[0_0_14px_rgba(168,85,247,0.75)]"
+        className="h-full bg-gradient-to-r from-[#2b1650] via-[#a855f7] to-[#f0e1ff]"
       />
     </div>
   );
@@ -1320,7 +1304,7 @@ function ReactBitsButton({
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
       style={{
-        transform: isPressed && !disabled ? 'scale(0.945)' : 'scale(1)',
+        transform: isPressed && !disabled ? 'scale(0.955)' : undefined,
         transition:
           'transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 220ms ease, border-color 220ms ease, box-shadow 260ms ease'
       }}
@@ -1996,7 +1980,11 @@ export default function App() {
     const d1Full = formatFullDatePT(targetDateISO);
     const d2Full = formatFullDatePT(targetNextISO);
 
-    if (!forceRefresh && Array.isArray(dailyCacheRef.current[targetDateISO]) && dailyCacheRef.current[targetDateISO].length > 0) {
+    if (
+      !forceRefresh &&
+      Array.isArray(dailyCacheRef.current[targetDateISO]) &&
+      dailyCacheRef.current[targetDateISO].length > 0
+    ) {
       const cached = dailyCacheRef.current[targetDateISO];
       setGames(cached);
       setAiError('');
@@ -2072,7 +2060,9 @@ Responde APENAS com o array JSON:
       );
 
       const parsed = parseAIJson(structuredRes.text);
-      const allSources = [...new Set([...(factualRes.sources || []), ...(structuredRes.sources || [])])];
+      const allSources = [
+        ...new Set([...(factualRes.sources || []), ...(structuredRes.sources || [])])
+      ];
 
       if (Array.isArray(parsed) && parsed.length > 0) {
         const normalized = parsed.map((item, idx) => ({
@@ -2092,7 +2082,7 @@ Responde APENAS com o array JSON:
           odd: Number(item.odd) || 1.65,
           modelProb: Math.min(95, Math.max(58, Number(item.modelProb) || 75)),
           safeSelection: item.safeSelection || 'Linha Conservadora',
-          safeOdd: Number(item.safeOdd) || 1.30,
+          safeOdd: Number(item.safeOdd) || 1.3,
           safeProb: Math.min(98, Math.max(68, Number(item.safeProb) || 85)),
           statsBullets: Array.isArray(item.statsBullets)
             ? item.statsBullets
@@ -2507,15 +2497,15 @@ Responde APENAS com um objeto JSON válido:
 
   return (
     <div className="min-h-screen bg-[#120f17] text-[#f0e1ff] font-sans antialiased selection:bg-[#a855f7]/35 selection:text-[#f0e1ff] overflow-x-hidden">
-      {/* Transição Líquida Roxa entre Secções */}
+      {/* Transição Líquida Roxa Nítida entre Secções */}
       <ShaderTransitionOverlay
         controllerRef={transitionControllerRef}
         contentRef={pageContentRef}
         colors={['#a855f7', '#2b1650']}
-        duration={1.35}
+        duration={1.25}
         layerDelay={0.28}
-        softness={1}
-        depth={1}
+        softness={0}
+        depth={0.35}
       />
 
       {/* Fundo WebGL 2 EtherFabric Fixo em Tela Cheia */}
@@ -2541,16 +2531,16 @@ Responde APENAS com um objeto JSON válido:
       <ScrollProgressBar />
 
       {/* ====================================================================
-          1. NAVEGAÇÃO SUPERIOR DE WEBSITE (TOP NAVBAR)
+          1. NAVEGAÇÃO SUPERIOR DE WEBSITE (TOP NAVBAR 3D NÍTIDA)
          ==================================================================== */}
-      <header className="sticky top-0 z-40 bg-[#120f17]/92 border-b border-[#a855f7]/25 shadow-[0_8px_32px_rgba(18,15,23,0.55)]">
+      <header className="sticky top-0 z-40 bg-[#120f17]/95 border-b border-[#c084fc]/30 shadow-[0_12px_36px_rgba(18,15,23,0.85)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={(e) => scrollToSection('destaques-ia', e)}
             className="flex items-center gap-3 shrink-0 group focus:outline-none cursor-pointer text-left"
           >
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center shadow-[0_0_26px_rgba(168,85,247,0.45)] transition-transform duration-300 group-hover:scale-105">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center border border-[#f0e1ff]/60 shadow-[0_6px_20px_rgba(168,85,247,0.5)] transition-transform duration-300 group-hover:scale-105">
               <Cpu className="w-5 h-5 text-[#120f17] stroke-[2.5]" />
             </div>
             <div>
@@ -2562,16 +2552,16 @@ Responde APENAS com um objeto JSON válido:
                   </span>
                 </span>
               </div>
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-[#d8c7eb]/70 hidden sm:block whitespace-nowrap">
+              <span className="text-[10px] font-bold uppercase tracking-widest text-[#d8c7eb]/75 hidden sm:block whitespace-nowrap">
                 Sports Intelligence Portal
               </span>
             </div>
           </button>
 
-          {/* Links de Navegação das Secções com Transição Liquid e Aba Ativa em 3D */}
+          {/* Dock / Trilho 3D de Navegação das Secções */}
           <nav
-            style={{ perspective: '900px' }}
-            className="hidden md:flex items-center gap-1.5 bg-[#2b1650]/75 border border-[#a855f7]/25 px-2 py-1.5 rounded-2xl overflow-visible shrink-0"
+            style={{ perspective: '1000px' }}
+            className="hidden md:flex items-center gap-2 bg-gradient-to-b from-[#2b1650]/95 to-[#190d2e]/95 border border-[#c084fc]/35 px-2.5 py-1.5 rounded-2xl shadow-[inset_0_1px_0_rgba(240,225,255,0.18),0_10px_26px_rgba(10,6,18,0.8)] overflow-visible shrink-0"
           >
             {[
               { id: 'destaques-ia', label: 'Destaques IA' },
@@ -2586,10 +2576,10 @@ Responde APENAS com um objeto JSON válido:
                   key={nav.id}
                   onClick={(e) => scrollToSection(nav.id, e)}
                   shimmer={isActive}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition-all duration-300 ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-black tracking-tight whitespace-nowrap shrink-0 transition-all duration-300 ${
                     isActive
-                      ? 'z-20 -translate-y-1.5 scale-[1.06] [transform:perspective(700px)_translate3d(0,-5px,24px)_rotateX(6deg)_scale(1.06)] bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] ring-2 ring-[#f0e1ff]/80 shadow-[0_14px_28px_rgba(168,85,247,0.6),0_4px_10px_rgba(18,15,23,0.9)]'
-                      : 'z-10 translate-y-0 scale-100 text-[#d8c7eb]/85 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20 hover:-translate-y-0.5'
+                      ? 'z-30 [transform:perspective(800px)_translate3d(0,-6px,28px)_rotateX(8deg)_scale(1.07)] bg-gradient-to-b from-[#f0e1ff] via-[#c084fc] to-[#9333ea] text-[#120f17] border border-[#f0e1ff] ring-2 ring-[#a855f7]/80 shadow-[0_16px_30px_rgba(168,85,247,0.65),0_4px_0_#4c1d95]'
+                      : 'z-10 [transform:perspective(800px)_translate3d(0,0,0)] bg-[#160b29]/80 text-[#e9d8ff]/85 border border-[#a855f7]/20 hover:text-[#f0e1ff] hover:border-[#c084fc]/50 hover:bg-[#2b1650] hover:-translate-y-0.5 shadow-[inset_0_1px_0_rgba(240,225,255,0.08)]'
                   }`}
                 >
                   {nav.label}
@@ -2600,7 +2590,7 @@ Responde APENAS com um objeto JSON válido:
 
           {/* Estado Gemini & Acesso Rápido ao Boletim */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/80 border border-[#a855f7]/30 text-[11px] font-semibold text-[#e9d8ff] whitespace-nowrap shrink-0">
+            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/90 border border-[#c084fc]/35 shadow-[inset_0_1px_0_rgba(240,225,255,0.14)] text-[11px] font-bold text-[#f0e1ff] whitespace-nowrap shrink-0">
               <span className="w-2 h-2 rounded-full bg-[#c084fc] animate-ping shrink-0" />
               <span className="whitespace-nowrap">{aiStatusMessage}</span>
             </div>
@@ -2616,7 +2606,7 @@ Responde APENAS com um objeto JSON válido:
                   el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
-              className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/85 hover:bg-[#2b1650] border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 rounded-2xl bg-gradient-to-b from-[#2b1650] to-[#170b2b] hover:from-[#3b1e6e] hover:to-[#22103f] border border-[#c084fc]/40 shadow-[inset_0_1px_0_rgba(240,225,255,0.15),0_6px_16px_rgba(10,6,18,0.75)] text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
             >
               <Layers className="w-4 h-4 text-[#c084fc] shrink-0" />
               <span>Boletim</span>
@@ -2628,7 +2618,7 @@ Responde APENAS com um objeto JSON válido:
             <ReactBitsButton
               onClick={handleLogout}
               title={`Terminar sessão (${authUser})`}
-              className="px-3 py-2 rounded-2xl bg-[#2b1650]/80 hover:bg-rose-500/20 border border-[#a855f7]/30 hover:border-rose-400/45 text-xs font-bold text-[#d8c7eb] hover:text-rose-200 whitespace-nowrap shrink-0"
+              className="px-3 py-2 rounded-2xl bg-[#2b1650]/90 hover:bg-rose-500/25 border border-[#a855f7]/35 hover:border-rose-400/50 text-xs font-bold text-[#d8c7eb] hover:text-rose-200 whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Sair</span>
@@ -2636,10 +2626,10 @@ Responde APENAS com um objeto JSON válido:
           </div>
         </div>
 
-        {/* Barra de Navegação Mobile / Tablet para alternar secções */}
+        {/* Barra de Navegação Mobile / Tablet 3D Nítida */}
         <div
-          style={{ perspective: '700px' }}
-          className="md:hidden border-t border-[#a855f7]/20 px-4 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
+          style={{ perspective: '800px' }}
+          className="md:hidden border-t border-[#c084fc]/25 bg-[#120f17]/95 px-4 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
         >
           {[
             { id: 'destaques-ia', label: 'Destaques' },
@@ -2654,10 +2644,10 @@ Responde APENAS com um objeto JSON válido:
                 key={nav.id}
                 type="button"
                 onClick={(e) => scrollToSection(nav.id, e)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-all duration-300 ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 cursor-pointer transition-all duration-300 ${
                   isActive
-                    ? 'z-20 [transform:perspective(600px)_translate3d(0,-3px,16px)_rotateX(5deg)_scale(1.05)] bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] ring-2 ring-[#f0e1ff]/75 shadow-[0_10px_22px_rgba(168,85,247,0.55)]'
-                    : 'bg-[#2b1650]/75 text-[#d8c7eb]/85 border border-[#a855f7]/25'
+                    ? 'z-30 [transform:perspective(700px)_translate3d(0,-4px,20px)_rotateX(7deg)_scale(1.06)] bg-gradient-to-b from-[#f0e1ff] via-[#c084fc] to-[#9333ea] text-[#120f17] border border-[#f0e1ff] ring-2 ring-[#a855f7]/75 shadow-[0_12px_24px_rgba(168,85,247,0.6),0_3px_0_#4c1d95]'
+                    : 'bg-[#2b1650]/85 text-[#e9d8ff]/85 border border-[#a855f7]/30'
                 }`}
               >
                 {nav.label}
@@ -2668,7 +2658,11 @@ Responde APENAS com um objeto JSON válido:
       </header>
 
       {/* Wrapper controlado pela transição Liquid */}
-      <div ref={pageContentRef} className="relative z-10 origin-center">
+      <div
+        ref={pageContentRef}
+        style={{ filter: 'none' }}
+        className="relative z-10 origin-center"
+      >
         {/* ====================================================================
             SECÇÃO 1: DESTAQUES IA (VISÃO GERAL & RADAR QUANTITATIVO)
            ==================================================================== */}
@@ -2988,7 +2982,7 @@ Responde APENAS com um objeto JSON válido:
                       {[1, 2, 3, 4].map((n) => (
                         <div
                           key={n}
-                          className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 rounded-3xl p-5 animate-pulse space-y-3"
+                          className="bg-[#120f17]/85 border border-[#a855f7]/25 rounded-3xl p-5 animate-pulse space-y-3"
                         >
                           <div className="flex justify-between">
                             <div className="h-5 w-28 bg-[#2b1650]/70 rounded-lg" />
@@ -3000,7 +2994,7 @@ Responde APENAS com um objeto JSON válido:
                       ))}
                     </div>
                   ) : sectionGames.length === 0 ? (
-                    <SpotlightCard className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/30 p-10 text-center space-y-3">
+                    <SpotlightCard className="bg-[#120f17]/88 border border-[#a855f7]/30 p-10 text-center space-y-3">
                       <p className="text-sm text-[#d8c7eb]/80">
                         Nenhum jogo de {isFootballSection ? 'Futebol' : 'Basquete'} corresponde ao filtro atual para {selectedDayShort}.
                       </p>
@@ -3592,19 +3586,6 @@ Responde APENAS com um objeto JSON válido:
                           onChange={(e) => setMatchContext(e.target.value)}
                           placeholder="Ex.: Vitória Simples, Cantos ou Handicap"
                           className="w-full bg-[#2b1650]/65 border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
-                          Mercado Preferencial (opcional)
-                        </label>
-                        <input
-                          type="text"
-                          value={matchContext}
-                          onChange={(e) => setMatchContext(e.target.value)}
-                          placeholder="Ex.: Vitória Simples, Cantos ou Handicap"
-                          className="w-full bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
                         />
                       </div>
                     </div>
