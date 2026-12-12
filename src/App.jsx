@@ -1719,10 +1719,8 @@ export default function App() {
   const [expandedCards, setExpandedCards] = useState({});
   const [editingGameId, setEditingGameId] = useState(null);
   const [editDraft, setEditDraft] = useState({ selection: '', odd: '' });
-  const [slip, setSlip] = useState([
-    { ...INITIAL_AI_GAMES[0], useSafe: false },
-    { ...INITIAL_AI_GAMES[4], useSafe: false }
-  ]);
+  // Boletim inicia sempre vazio para o utilizador escolher as próprias seleções
+  const [slip, setSlip] = useState([]);
   const [stake, setStake] = useState(20);
   const [mobileSlipOpen, setMobileSlipOpen] = useState(false);
 
@@ -2413,13 +2411,13 @@ Responde APENAS com um objeto JSON válido:
             intro={true}
             className="h-full w-full"
           />
-          <div className="absolute inset-0 bg-[#120f17]/45 backdrop-blur-[1px]" />
+          <div className="absolute inset-0 bg-[#120f17]/45" />
         </div>
 
         <div className="relative z-10 w-full max-w-md rb-stagger-item">
           <SpotlightCard
             spotlightColor="rgba(168, 85, 247, 0.28)"
-            className="bg-[#120f17]/85 backdrop-blur-2xl border border-[#a855f7]/40 p-7 sm:p-9 shadow-[0_28px_70px_rgba(18,15,23,0.85)] space-y-6"
+            className="bg-[#120f17]/92 border border-[#a855f7]/40 p-7 sm:p-9 shadow-[0_28px_70px_rgba(18,15,23,0.85)] space-y-6"
           >
             <div className="text-center space-y-3">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center shadow-[0_0_32px_rgba(168,85,247,0.5)]">
@@ -2537,7 +2535,7 @@ Responde APENAS com um objeto JSON válido:
           intro={true}
           className="h-full w-full"
         />
-        <div className="absolute inset-0 bg-[#120f17]/40 backdrop-blur-[1px]" />
+        <div className="absolute inset-0 bg-[#120f17]/45" />
       </div>
 
       <ScrollProgressBar />
@@ -2545,7 +2543,7 @@ Responde APENAS com um objeto JSON válido:
       {/* ====================================================================
           1. NAVEGAÇÃO SUPERIOR DE WEBSITE (TOP NAVBAR)
          ==================================================================== */}
-      <header className="sticky top-0 z-40 bg-[#120f17]/75 backdrop-blur-xl border-b border-[#a855f7]/25 shadow-[0_8px_32px_rgba(18,15,23,0.55)]">
+      <header className="sticky top-0 z-40 bg-[#120f17]/92 border-b border-[#a855f7]/25 shadow-[0_8px_32px_rgba(18,15,23,0.55)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -2573,7 +2571,7 @@ Responde APENAS com um objeto JSON válido:
           {/* Links de Navegação das Secções com Transição Liquid e Aba Ativa em 3D */}
           <nav
             style={{ perspective: '900px' }}
-            className="hidden md:flex items-center gap-1.5 bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 px-2 py-1.5 rounded-2xl overflow-visible shrink-0"
+            className="hidden md:flex items-center gap-1.5 bg-[#2b1650]/75 border border-[#a855f7]/25 px-2 py-1.5 rounded-2xl overflow-visible shrink-0"
           >
             {[
               { id: 'destaques-ia', label: 'Destaques IA' },
@@ -2591,7 +2589,7 @@ Responde APENAS com um objeto JSON válido:
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition-all duration-300 ${
                     isActive
                       ? 'z-20 -translate-y-1.5 scale-[1.06] [transform:perspective(700px)_translate3d(0,-5px,24px)_rotateX(6deg)_scale(1.06)] bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] ring-2 ring-[#f0e1ff]/80 shadow-[0_14px_28px_rgba(168,85,247,0.6),0_4px_10px_rgba(18,15,23,0.9)]'
-                      : 'z-10 translate-y-0 scale-100 text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20 hover:-translate-y-0.5'
+                      : 'z-10 translate-y-0 scale-100 text-[#d8c7eb]/85 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20 hover:-translate-y-0.5'
                   }`}
                 >
                   {nav.label}
@@ -2602,7 +2600,7 @@ Responde APENAS com um objeto JSON válido:
 
           {/* Estado Gemini & Acesso Rápido ao Boletim */}
           <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/55 backdrop-blur-md border border-[#a855f7]/30 text-[11px] font-semibold text-[#e9d8ff] whitespace-nowrap shrink-0">
+            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/80 border border-[#a855f7]/30 text-[11px] font-semibold text-[#e9d8ff] whitespace-nowrap shrink-0">
               <span className="w-2 h-2 rounded-full bg-[#c084fc] animate-ping shrink-0" />
               <span className="whitespace-nowrap">{aiStatusMessage}</span>
             </div>
@@ -2618,7 +2616,7 @@ Responde APENAS com um objeto JSON válido:
                   el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
-              className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/65 hover:bg-[#2b1650]/90 backdrop-blur-md border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/85 hover:bg-[#2b1650] border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
             >
               <Layers className="w-4 h-4 text-[#c084fc] shrink-0" />
               <span>Boletim</span>
@@ -2630,7 +2628,7 @@ Responde APENAS com um objeto JSON válido:
             <ReactBitsButton
               onClick={handleLogout}
               title={`Terminar sessão (${authUser})`}
-              className="px-3 py-2 rounded-2xl bg-[#2b1650]/55 hover:bg-rose-500/20 backdrop-blur-md border border-[#a855f7]/30 hover:border-rose-400/45 text-xs font-bold text-[#d8c7eb] hover:text-rose-200 whitespace-nowrap shrink-0"
+              className="px-3 py-2 rounded-2xl bg-[#2b1650]/80 hover:bg-rose-500/20 border border-[#a855f7]/30 hover:border-rose-400/45 text-xs font-bold text-[#d8c7eb] hover:text-rose-200 whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Sair</span>
@@ -2659,7 +2657,7 @@ Responde APENAS com um objeto JSON válido:
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-all duration-300 ${
                   isActive
                     ? 'z-20 [transform:perspective(600px)_translate3d(0,-3px,16px)_rotateX(5deg)_scale(1.05)] bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] ring-2 ring-[#f0e1ff]/75 shadow-[0_10px_22px_rgba(168,85,247,0.55)]'
-                    : 'bg-[#2b1650]/50 text-[#d8c7eb]/80 border border-[#a855f7]/25'
+                    : 'bg-[#2b1650]/75 text-[#d8c7eb]/85 border border-[#a855f7]/25'
                 }`}
               >
                 {nav.label}
@@ -2677,12 +2675,12 @@ Responde APENAS com um objeto JSON válido:
         {activeSection === 'destaques-ia' && (
           <section
             id="destaques-ia"
-            className="min-h-[calc(100vh-8rem)] flex items-center border-b border-[#a855f7]/20 bg-gradient-to-b from-[#120f17]/55 via-[#2b1650]/25 to-[#120f17]/65 backdrop-blur-sm"
+            className="min-h-[calc(100vh-8rem)] flex items-center border-b border-[#a855f7]/20 bg-gradient-to-b from-[#120f17]/65 via-[#2b1650]/30 to-[#120f17]/75"
           >
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 w-full">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                 <div className="lg:col-span-7 space-y-5 rb-stagger-item">
-                  <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-[#a855f7]/20 backdrop-blur-md border border-[#c084fc]/40 text-[#f0e1ff] text-xs font-extrabold uppercase tracking-wider shadow-[0_0_20px_rgba(168,85,247,0.22)]">
+                  <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-[#a855f7]/20 border border-[#c084fc]/40 text-[#f0e1ff] text-xs font-extrabold uppercase tracking-wider shadow-[0_0_20px_rgba(168,85,247,0.22)]">
                     <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
                     <span>
                       Jornada {formatFullDatePT(selectedDate)} • Futebol ({selectedDayShort}) & Basquete (Noite {selectedDayShort} / Madrug. {nextDayShort})
@@ -2713,7 +2711,7 @@ Responde APENAS com um objeto JSON válido:
 
                     <ReactBitsButton
                       onClick={(e) => scrollToSection('basquete', e)}
-                      className="px-5 py-3.5 rounded-2xl bg-[#2b1650]/75 hover:bg-[#2b1650] backdrop-blur-md border border-[#c084fc]/45 text-[#f0e1ff] text-xs sm:text-sm font-black"
+                      className="px-5 py-3.5 rounded-2xl bg-[#2b1650]/85 hover:bg-[#2b1650] border border-[#c084fc]/45 text-[#f0e1ff] text-xs sm:text-sm font-black"
                     >
                       <span>🏀 Entrar em Basquete ({basketballGames.length})</span>
                       <ArrowUpRight className="w-4 h-4 text-[#c084fc]" />
@@ -2724,7 +2722,7 @@ Responde APENAS com um objeto JSON válido:
                     <ReactBitsButton
                       onClick={() => handleGenerateDailyAIPicks(selectedDate, true)}
                       disabled={isGeneratingDaily}
-                      className="px-4 py-2.5 rounded-2xl bg-[#120f17]/75 hover:bg-[#2b1650]/70 border border-[#a855f7]/35 text-[#e6d5ff] text-xs font-extrabold disabled:opacity-60"
+                      className="px-4 py-2.5 rounded-2xl bg-[#120f17]/85 hover:bg-[#2b1650]/80 border border-[#a855f7]/35 text-[#e6d5ff] text-xs font-extrabold disabled:opacity-60"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 text-[#c084fc] ${isGeneratingDaily ? 'animate-spin' : ''}`} />
                       <span>
@@ -2736,7 +2734,7 @@ Responde APENAS com um objeto JSON válido:
 
                     <ReactBitsButton
                       onClick={(e) => scrollToSection('analisar-jogo', e)}
-                      className="px-4 py-2.5 rounded-2xl bg-[#120f17]/75 hover:bg-[#2b1650]/70 border border-[#a855f7]/35 text-[#e6d5ff] text-xs font-extrabold"
+                      className="px-4 py-2.5 rounded-2xl bg-[#120f17]/85 hover:bg-[#2b1650]/80 border border-[#a855f7]/35 text-[#e6d5ff] text-xs font-extrabold"
                     >
                       <Search className="w-3.5 h-3.5 text-[#c084fc]" />
                       <span>Analisar Confronto Sob Pedido</span>
@@ -2747,7 +2745,7 @@ Responde APENAS com um objeto JSON válido:
                 <div className="lg:col-span-5">
                   <SpotlightCard
                     spotlightColor="rgba(168, 85, 247, 0.28)"
-                    className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/35 p-6 shadow-[0_20px_50px_rgba(18,15,23,0.65)] space-y-5"
+                    className="bg-[#120f17]/88 border border-[#a855f7]/35 p-6 shadow-[0_20px_50px_rgba(18,15,23,0.65)] space-y-5"
                   >
                     <div className="flex items-center justify-between border-b border-[#a855f7]/25 pb-3.5">
                       <div className="flex items-center gap-2">
@@ -2765,7 +2763,7 @@ Responde APENAS com um objeto JSON válido:
                       <button
                         type="button"
                         onClick={(e) => scrollToSection('futebol', e)}
-                        className="text-left bg-[#2b1650]/45 hover:bg-[#2b1650]/80 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc] rounded-2xl p-3.5 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer"
+                        className="text-left bg-[#2b1650]/65 hover:bg-[#2b1650]/90 border border-[#a855f7]/25 hover:border-[#c084fc] rounded-2xl p-3.5 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer"
                       >
                         <div className="text-[11px] font-bold text-[#d8c7eb]/80">Futebol ({selectedDayShort})</div>
                         <div className="text-2xl font-black text-[#c084fc] mt-1">
@@ -2777,7 +2775,7 @@ Responde APENAS com um objeto JSON válido:
                       <button
                         type="button"
                         onClick={(e) => scrollToSection('basquete', e)}
-                        className="text-left bg-[#2b1650]/45 hover:bg-[#2b1650]/80 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc] rounded-2xl p-3.5 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer"
+                        className="text-left bg-[#2b1650]/65 hover:bg-[#2b1650]/90 border border-[#a855f7]/25 hover:border-[#c084fc] rounded-2xl p-3.5 transition-all duration-300 hover:-translate-y-0.5 cursor-pointer"
                       >
                         <div className="text-[11px] font-bold text-[#d8c7eb]/80">Basquete</div>
                         <div className="text-2xl font-black text-[#f0e1ff] mt-1">
@@ -2786,7 +2784,7 @@ Responde APENAS com um objeto JSON válido:
                         <div className="text-[10px] text-[#c084fc] mt-0.5">Ver Secção →</div>
                       </button>
 
-                      <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5">
+                      <div className="bg-[#2b1650]/65 border border-[#a855f7]/25 rounded-2xl p-3.5">
                         <div className="text-[11px] font-bold text-[#d8c7eb]/80">Confiança Média</div>
                         <div className="text-2xl font-black text-[#f0e1ff] mt-1">
                           {Math.round(
@@ -2798,14 +2796,14 @@ Responde APENAS com um objeto JSON válido:
                       </div>
                     </div>
 
-                    <div className="bg-[#120f17]/75 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+                    <div className="bg-[#120f17]/85 border border-[#a855f7]/25 rounded-2xl p-3.5 flex items-center justify-between gap-3">
                       <div className="text-xs text-[#d8c7eb]/80">
                         <span className="font-bold text-[#f0e1ff] block">Regra Horária WET Ativa:</span>
                         Futebol dia {selectedDayShort} • NBA/NCAA noite de {selectedDayShort} até madrugada de {nextDayShort}
                       </div>
                       <ReactBitsButton
                         onClick={(e) => scrollToSection('futebol', e)}
-                        className="px-3 py-2 rounded-xl bg-[#2b1650]/80 hover:bg-[#a855f7]/35 border border-[#a855f7]/35 text-[#f0e1ff] text-xs font-extrabold shrink-0"
+                        className="px-3 py-2 rounded-xl bg-[#2b1650]/90 hover:bg-[#a855f7]/35 border border-[#a855f7]/35 text-[#f0e1ff] text-xs font-extrabold shrink-0"
                       >
                         <span>Explorar</span>
                         <ArrowUpRight className="w-3.5 h-3.5 text-[#c084fc]" />
@@ -2835,7 +2833,7 @@ Responde APENAS com um objeto JSON válido:
               className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 min-h-[calc(100vh-8rem)]"
             >
               {aiError && (
-                <div className="mb-6 p-4 rounded-2xl bg-rose-500/15 backdrop-blur-md border border-rose-400/40 flex items-center justify-between gap-3 text-xs text-rose-100">
+                <div className="mb-6 p-4 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-between gap-3 text-xs text-rose-100">
                   <div className="flex items-center gap-2.5">
                     <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
                     <span>{aiError}</span>
@@ -2851,7 +2849,7 @@ Responde APENAS com um objeto JSON válido:
               )}
 
               {/* Seletor de Data da Jornada */}
-              <div className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/30 rounded-3xl p-4 sm:p-5 mb-6 shadow-[0_14px_40px_rgba(18,15,23,0.6)]">
+              <div className="bg-[#120f17]/90 border border-[#a855f7]/30 rounded-3xl p-4 sm:p-5 mb-6 shadow-[0_14px_40px_rgba(18,15,23,0.6)]">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#c084fc]">
@@ -2956,7 +2954,7 @@ Responde APENAS com um objeto JSON válido:
               </div>
 
               {/* Barra Secundária de Filtros por Mercado da Modalidade */}
-              <div className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 rounded-2xl p-3.5 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+              <div className="bg-[#120f17]/88 border border-[#a855f7]/25 rounded-2xl p-3.5 mb-6 flex flex-wrap items-center justify-between gap-3 shadow-lg">
                 <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#d8c7eb]/80">
                   <Filter className="w-3.5 h-3.5 text-[#c084fc]" />
                   <span>Filtrar Mercado ({isFootballSection ? 'Futebol' : 'Basquete'}):</span>
@@ -3045,7 +3043,7 @@ Responde APENAS com um objeto JSON válido:
                                   ? 'rgba(168, 85, 247, 0.25)'
                                   : 'rgba(240, 225, 255, 0.22)'
                               }
-                              className={`w-full flex flex-col justify-between bg-[#120f17]/75 backdrop-blur-xl border p-5 shadow-[0_14px_38px_rgba(18,15,23,0.55)] ${
+                              className={`w-full flex flex-col justify-between bg-[#120f17]/88 border p-5 shadow-[0_14px_38px_rgba(18,15,23,0.55)] ${
                                 inSlip
                                   ? 'border-[#c084fc] shadow-[0_0_30px_rgba(168,85,247,0.3)]'
                                   : 'border-[#a855f7]/25 hover:border-[#c084fc]/55'
@@ -3089,7 +3087,7 @@ Responde APENAS com um objeto JSON válido:
                                 </h3>
 
                                 {editingGameId === game.id ? (
-                                  <div className="bg-[#2b1650]/70 backdrop-blur-md border border-[#c084fc] rounded-2xl p-3.5 space-y-2.5 mb-3">
+                                  <div className="bg-[#2b1650]/85 border border-[#c084fc] rounded-2xl p-3.5 space-y-2.5 mb-3">
                                     <div className="flex items-center justify-between">
                                       <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#c084fc]">
                                         Ajustar Linha / Odd Real da Tua Casa
@@ -3136,7 +3134,7 @@ Responde APENAS com um objeto JSON válido:
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 group-hover:border-[#c084fc]/50 transition-colors duration-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 mb-3">
+                                  <div className="bg-[#2b1650]/65 border border-[#a855f7]/25 group-hover:border-[#c084fc]/50 transition-colors duration-300 rounded-2xl p-3.5 flex items-center justify-between gap-3 mb-3">
                                     <div className="min-w-0">
                                       <div className="flex items-center gap-2">
                                         <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#d8c7eb]/75">
@@ -3212,7 +3210,7 @@ Responde APENAS com um objeto JSON válido:
                                 </div>
 
                                 {isExpanded && (
-                                  <div className="bg-[#120f17]/80 backdrop-blur-md border border-[#a855f7]/25 rounded-2xl p-3.5 space-y-2.5 text-xs rb-stagger-item">
+                                  <div className="bg-[#120f17]/90 border border-[#a855f7]/25 rounded-2xl p-3.5 space-y-2.5 text-xs rb-stagger-item">
                                     <p className="text-[#f0e1ff] font-bold leading-relaxed">
                                       {game.aiVerdict}
                                     </p>
@@ -3283,7 +3281,7 @@ Responde APENAS com um objeto JSON válido:
                 >
                   <SpotlightCard
                     spotlightColor="rgba(168, 85, 247, 0.24)"
-                    className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/35 shadow-[0_24px_60px_rgba(18,15,23,0.75)]"
+                    className="bg-[#120f17]/90 border border-[#a855f7]/35 shadow-[0_24px_60px_rgba(18,15,23,0.75)]"
                   >
                     <div className="p-4 bg-[#2b1650]/55 border-b border-[#a855f7]/25 flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
@@ -3349,7 +3347,7 @@ Responde APENAS com um objeto JSON válido:
                             <div
                               key={`${item.id}-${item.useSafe ? 'safe' : 'main'}`}
                               style={{ animationDuration: '300ms' }}
-                              className="bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 hover:border-[#c084fc]/50 transition-colors duration-200 rounded-2xl p-3 space-y-2 rb-stagger-item"
+                              className="bg-[#2b1650]/65 border border-[#a855f7]/25 hover:border-[#c084fc]/50 transition-colors duration-200 rounded-2xl p-3 space-y-2 rb-stagger-item"
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div>
@@ -3432,7 +3430,7 @@ Responde APENAS com um objeto JSON válido:
                         </ReactBitsButton>
 
                         {slipAuditResult && (
-                          <div className="p-3.5 rounded-2xl bg-[#120f17]/85 backdrop-blur-md border border-[#c084fc]/45 space-y-2 text-xs rb-stagger-item">
+                          <div className="p-3.5 rounded-2xl bg-[#120f17]/92 border border-[#c084fc]/45 space-y-2 text-xs rb-stagger-item">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-extrabold text-[#f0e1ff] flex items-center gap-1.5">
                                 <Sparkles className="w-3.5 h-3.5 text-[#c084fc]" />
@@ -3547,12 +3545,12 @@ Responde APENAS com um objeto JSON válido:
         {activeSection === 'analisar-jogo' && (
           <section
             id="analisar-jogo"
-            className="min-h-[calc(100vh-8rem)] flex items-center border-t border-[#a855f7]/25 bg-[#120f17]/60 backdrop-blur-md py-12 sm:py-16"
+            className="min-h-[calc(100vh-8rem)] flex items-center border-t border-[#a855f7]/25 bg-[#120f17]/70 py-12 sm:py-16"
           >
             <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
               <SpotlightCard
                 spotlightColor="rgba(168, 85, 247, 0.28)"
-                className="bg-[#120f17]/80 backdrop-blur-xl border border-[#a855f7]/35 p-6 sm:p-10 shadow-[0_24px_64px_rgba(18,15,23,0.7)]"
+                className="bg-[#120f17]/90 border border-[#a855f7]/35 p-6 sm:p-10 shadow-[0_24px_64px_rgba(18,15,23,0.7)]"
               >
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                   <div className="lg:col-span-5 space-y-3">
@@ -3580,7 +3578,20 @@ Responde APENAS com um objeto JSON válido:
                           value={matchQuery}
                           onChange={(e) => setMatchQuery(e.target.value)}
                           placeholder="Ex.: Celtics vs Spurs ou Benfica vs Sporting"
-                          className="w-full bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
+                          className="w-full bg-[#2b1650]/65 border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-extrabold text-[#f0e1ff] mb-1.5">
+                          Mercado Preferencial (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={matchContext}
+                          onChange={(e) => setMatchContext(e.target.value)}
+                          placeholder="Ex.: Vitória Simples, Cantos ou Handicap"
+                          className="w-full bg-[#2b1650]/65 border border-[#a855f7]/30 focus:border-[#c084fc] transition-colors duration-200 rounded-2xl px-4 py-3 text-sm text-[#f0e1ff] placeholder-[#d8c7eb]/45 outline-none"
                         />
                       </div>
 
@@ -3647,7 +3658,7 @@ Responde APENAS com um objeto JSON válido:
         {activeSection === 'como-funciona' && (
           <section
             id="como-funciona"
-            className="min-h-[calc(100vh-8rem)] flex items-center border-t border-[#a855f7]/20 bg-[#120f17]/50 backdrop-blur-sm py-12 sm:py-16"
+            className="min-h-[calc(100vh-8rem)] flex items-center border-t border-[#a855f7]/20 bg-[#120f17]/65 py-12 sm:py-16"
           >
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 w-full">
               <div className="max-w-2xl">
@@ -3665,7 +3676,7 @@ Responde APENAS com um objeto JSON válido:
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 <SpotlightCard
                   spotlightColor="rgba(168, 85, 247, 0.24)"
-                  className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
+                  className="bg-[#120f17]/88 border border-[#a855f7]/25 p-6 space-y-3"
                 >
                   <div className="w-11 h-11 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
                     <Compass className="w-5 h-5 text-[#c084fc]" />
@@ -3680,7 +3691,7 @@ Responde APENAS com um objeto JSON válido:
 
                 <SpotlightCard
                   spotlightColor="rgba(240, 225, 255, 0.18)"
-                  className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
+                  className="bg-[#120f17]/88 border border-[#a855f7]/25 p-6 space-y-3"
                 >
                   <div className="w-11 h-11 rounded-2xl bg-[#2b1650]/80 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
                     <Sliders className="w-5 h-5 text-[#f0e1ff]" />
@@ -3695,7 +3706,7 @@ Responde APENAS com um objeto JSON válido:
 
                 <SpotlightCard
                   spotlightColor="rgba(168, 85, 247, 0.24)"
-                  className="bg-[#120f17]/75 backdrop-blur-xl border border-[#a855f7]/25 p-6 space-y-3"
+                  className="bg-[#120f17]/88 border border-[#a855f7]/25 p-6 space-y-3"
                 >
                   <div className="w-11 h-11 rounded-2xl bg-[#a855f7]/20 border border-[#c084fc]/35 flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
                     <Shield className="w-5 h-5 text-[#c084fc]" />
@@ -3714,10 +3725,10 @@ Responde APENAS com um objeto JSON válido:
 
         {/* Drawer Mobile do Boletim */}
         {mobileSlipOpen && (
-          <div className="fixed inset-0 z-50 bg-[#120f17]/95 backdrop-blur-xl p-4 overflow-y-auto lg:hidden">
+          <div className="fixed inset-0 z-50 bg-[#120f17]/95 p-4 overflow-y-auto lg:hidden">
             <SpotlightCard
               spotlightColor="rgba(168, 85, 247, 0.24)"
-              className="bg-[#120f17]/90 border border-[#a855f7]/35 shadow-2xl max-w-lg mx-auto"
+              className="bg-[#120f17]/95 border border-[#a855f7]/35 shadow-2xl max-w-lg mx-auto"
             >
               <div className="p-4 bg-[#2b1650]/55 border-b border-[#a855f7]/25 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
@@ -3788,7 +3799,7 @@ Responde APENAS com um objeto JSON válido:
       {/* ====================================================================
           6. FOOTER INSTITUCIONAL DE WEBSITE
          ==================================================================== */}
-      <footer className="relative z-10 border-t border-[#a855f7]/25 bg-[#120f17]/85 backdrop-blur-xl py-8">
+      <footer className="relative z-10 border-t border-[#a855f7]/25 bg-[#120f17]/92 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#d8c7eb]/75">
           <div className="flex items-center gap-2.5">
             <span className="font-black text-[#f0e1ff]">ProEdge AI</span>
