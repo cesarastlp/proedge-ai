@@ -1423,6 +1423,33 @@ function formatFullDatePT(dateISO) {
   return `${d}/${m}/${y}`;
 }
 
+function getDateSearchContext(dateISO) {
+  if (!dateISO) return { ptLong: '', enLong: '', weekdayPT: '', weekdayEN: '' };
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  const ptLong = new Intl.DateTimeFormat('pt-PT', {
+    timeZone: 'UTC',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+  }).format(dt);
+  const enLong = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric'
+  }).format(dt);
+  const weekdayPT = new Intl.DateTimeFormat('pt-PT', {
+    timeZone: 'UTC',
+    weekday: 'long'
+  }).format(dt);
+  const weekdayEN = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'long'
+  }).format(dt);
+  return { ptLong, enLong, weekdayPT, weekdayEN };
+}
+
 // ============================================================================
 // JOGOS INICIAIS DE REFERÊNCIA
 // ============================================================================
@@ -1670,7 +1697,7 @@ export default function App() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   const todayISO = useMemo(() => getTodayISOLisbon(), []);
-  const [games, setGames] = useState(INITIAL_AI_GAMES);
+  const [games, setGames] = useState([]);
   const [selectedDate, setSelectedDate] = useState(() => getTodayISOLisbon());
   const dailyCacheRef = useRef({});
   const initialAutoLoadRef = useRef(false);
@@ -1926,19 +1953,34 @@ export default function App() {
         }
 
         const chunks = candidate?.groundingMetadata?.groundingChunks || [];
-        const webSources = chunks
-          .map((c) => c?.web?.uri)
-          .filter(Boolean)
-          .map((uri) => {
+        const supports = candidate?.groundingMetadata?.groundingSupports || [];
+        const webEntries = chunks
+          .map((c) => {
+            const uri = c?.web?.uri;
+            if (!uri) return null;
             try {
-              return new URL(uri).hostname.replace(/^www\./, '');
+              return {
+                domain: new URL(uri).hostname.replace(/^www\./, ''),
+                title: c?.web?.title || '',
+                uri
+              };
             } catch {
               return null;
             }
           })
           .filter(Boolean);
 
-        return { text, sources: [...new Set(webSources)] };
+        const webSources = webEntries.map((e) => e.domain);
+        const groundingSnippets = supports
+          .map((s) => s?.segment?.text)
+          .filter(Boolean);
+
+        return {
+          text,
+          sources: [...new Set(webSources)],
+          webEntries,
+          groundingSnippets
+        };
       } catch (err) {
         if (attempt === retries) throw err;
         await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
@@ -1953,6 +1995,8 @@ export default function App() {
     const d2Short = formatDatePT(targetNextISO);
     const d1Full = formatFullDatePT(targetDateISO);
     const d2Full = formatFullDatePT(targetNextISO);
+    const d1Ctx = getDateSearchContext(targetDateISO);
+    const d2Ctx = getDateSearchContext(targetNextISO);
 
     if (
       !forceRefresh &&
@@ -1963,7 +2007,7 @@ export default function App() {
       setGames(cached);
       setAiError('');
       setAiStatusMessage(
-        `${cached.length} jogos em cache • Futebol ${d1Short} & Basquete ${d1Short}/${d2Short}`
+        `${cached.length} jogos verificados • Futebol ${d1Short} & Basquete ${d1Short}/${d2Short}`
       );
       return;
     }
@@ -1971,20 +2015,24 @@ export default function App() {
     setIsGeneratingDaily(true);
     setAiError('');
     setAiStatusMessage(
-      `A pesquisar calendário real de Futebol (${d1Short}) e Basquete (Noite ${d1Short} / Madrug. ${d2Short})...`
+      `A verificar calendário oficial (${d1Ctx.weekdayPT}, ${d1Full})...`
     );
 
     try {
-      const factualSystemPrompt = `És um verificador rigoroso de calendários desportivos oficiais.
-Data atual de referência: ${formatFullDatePT(targetDateISO)}.
-Regras absolutas:
-- Pesquisa na web os jogos OFICIAIS marcados EXATAMENTE para:
-  1) FUTEBOL: dia ${d1Full} (fuso horário WET / Lisboa / Londres).
-  2) BASQUETE (NBA / NCAA): noite de ${d1Full} e madrugada/manhã de ${d2Full} (WET).
-- NÃO inventes clássicos nem jogos de outras datas. Se uma competição não tiver jogos nesse dia, não a incluas.
-- Lista apenas jogos cujo confronto e data confirmaste nos resultados de pesquisa, indicando para cada um: Desporto, Competição, Hora WET e Confronto exato (Equipa Casa vs Equipa Fora).`;
+      const factualSystemPrompt = `És um auditor de calendários desportivos oficiais com tolerância ZERO a alucinações.
+Data alvo exata: ${d1Ctx.weekdayPT}, ${d1Ctx.ptLong} (${d1Full}) | Inglês: ${d1Ctx.weekdayEN}, ${d1Ctx.enLong}.
+Dia seguinte (para madrugada NBA/NCAA WET): ${d2Ctx.weekdayPT}, ${d2Ctx.ptLong} (${d2Full}) | Inglês: ${d2Ctx.weekdayEN}, ${d2Ctx.enLong}.
 
-      const factualUserPrompt = `Pesquisa no Google o calendário oficial de jogos de Futebol de ${d1Full} e de Basquete (NBA e NCAA) da noite de ${d1Full} / madrugada de ${d2Full} (WET). Lista apenas os jogos reais confirmados.`;
+REGRAS CRÍTICAS DE VERIFICAÇÃO:
+1. Pesquisa na web os resultados/calendários REAIS das competições oficiais nessa data exata (ex: Liga Portugal, Premier League, La Liga, Serie A, Bundesliga, Ligue 1, NBA, NCAA).
+2. NUNCA assumas ou inventes um jogo apenas porque é comum acontecer. Verifica explicitamente nos snippets de pesquisa que o confronto (Equipa Casa vs Equipa Fora) ocorreu ou está agendado para ${d1Ctx.enLong} / ${d1Ctx.ptLong} (ou ${d2Ctx.enLong} para NBA/NCAA madrugada WET).
+3. Se um jogo não aparecer explicitamente confirmado nos resultados de pesquisa para essa data exata, EXCLUI-O.
+4. Para cada jogo confirmado, indica: Desporto, Competição, Hora WET exata, Confronto exato (Equipa Casa vs Equipa Fora), Estado/Resultado se já ocorreu, e o domínio da fonte onde confirmaste.`;
+
+      const factualUserPrompt = `Pesquisa no Google os jogos oficiais e calendários de:
+1) Futebol (Liga Portugal, Premier League, La Liga, Serie A, Bundesliga, Ligue 1) em "${d1Ctx.enLong}" / "${d1Ctx.ptLong}".
+2) Basquete (NBA e NCAA Men's Basketball) na noite de "${d1Ctx.enLong}" / madrugada de "${d2Ctx.enLong}".
+Lista APENAS os confrontos que confirmaste nos resultados reais de pesquisa para esta data exata.`;
 
       const factualRes = await callGeminiAPI(
         {
@@ -1996,18 +2044,31 @@ Regras absolutas:
         1
       );
 
+      if (!factualRes.sources || factualRes.sources.length === 0) {
+        throw new Error(
+          'A pesquisa web não devolveu fontes verificadas para esta data. Tenta novamente.'
+        );
+      }
+
+      const verifiedTitlesContext = (factualRes.webEntries || [])
+        .slice(0, 12)
+        .map((e) => `- [${e.domain}] ${e.title}`)
+        .join('\n');
+
       const systemPrompt = `Editor quantitativo do ProEdge AI (pt-PT).
-Converte EXCLUSIVAMENTE os jogos reais listados abaixo para um array JSON válido.
-PROIBIDO adicionar, inventar ou substituir equipas que não estejam na lista verificada.
-Sê conciso nos textos (máximo 12 palavras por bullet e 1 frase curta no aiVerdict).
-Responde APENAS com o array JSON:
+Converte EXCLUSIVAMENTE os jogos que estão confirmados na lista verificada abaixo para um array JSON válido.
+REGRAS ESTRITAS:
+- PROIBIDO adicionar qualquer jogo que não esteja explicitamente na lista verificada abaixo.
+- PROIBIDO trocar o mandante (casa/fora) ou inventar horários diferentes dos confirmados.
+- Sê conciso nos textos (máximo 12 palavras por bullet e 1 frase curta no aiVerdict).
+- Responde APENAS com o array JSON:
 [
   {
     "id": "string",
     "sport": "Futebol" ou "Basquete",
     "competition": "Competição",
-    "time": "Hora WET ex: '20:00 (${d1Short})'",
-    "match": "Equipa A vs Equipa B",
+    "time": "Hora WET ex: '18:00 (${d1Short})' ou '01:00 (Madrug. ${d2Short})'",
+    "match": "Equipa Casa vs Equipa Fora",
     "marketCategory": "Vencedor / DNB" ou "Handicaps" ou "Golos / Pontos" ou "Cantos",
     "selection": "Aposta principal",
     "odd": número,
@@ -2018,70 +2079,87 @@ Responde APENAS com o array JSON:
     "statsBullets": ["dado curto 1", "dado curto 2"],
     "keyTags": ["Tag1", "Tag2"],
     "aiVerdict": "Parecer curto.",
-    "verifiedSource": "domínio real da fonte"
+    "verifiedSource": "domínio real da lista de fontes"
   }
 ]`;
 
-      const userPrompt = `Calendário real verificado para ${d1Full}:\n\n${factualRes.text}\n\nGera o JSON estrito apenas com estes jogos.`;
+      const userPrompt = `Fontes Web Consultadas:\n${verifiedTitlesContext}\n\nLista Factual Verificada para ${d1Ctx.weekdayPT}, ${d1Full}:\n\n${factualRes.text}\n\nGera o JSON estrito apenas com os jogos confirmados acima.`;
 
       const structuredRes = await callGeminiAPI(
         {
           contents: [{ parts: [{ text: userPrompt }] }],
           systemInstruction: { parts: [{ text: systemPrompt }] },
-          generationConfig: { temperature: 0.1 }
+          generationConfig: { temperature: 0 }
         },
         1
       );
 
       const parsed = parseAIJson(structuredRes.text);
-      const allSources = [
-        ...new Set([...(factualRes.sources || []), ...(structuredRes.sources || [])])
-      ];
+      const allowedDomains = factualRes.sources || [];
 
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const normalized = parsed.map((item, idx) => ({
-          id: item.id || `ai-gen-${Date.now()}-${idx}`,
-          sport: item.sport === 'Basquete' ? 'Basquete' : 'Futebol',
-          competition: item.competition || 'Competição Oficial',
-          time:
-            item.time ||
-            (item.sport === 'Basquete' ? `01:00 (Madrug. ${d2Short})` : `20:00 (${d1Short})`),
-          match: item.match || 'Jogo Verificado',
-          marketCategory: ['Vencedor / DNB', 'Handicaps', 'Golos / Pontos', 'Cantos'].includes(
-            item.marketCategory
-          )
-            ? item.marketCategory
-            : 'Vencedor / DNB',
-          selection: item.selection || 'Vencedor',
-          odd: Number(item.odd) || 1.65,
-          modelProb: Math.min(95, Math.max(58, Number(item.modelProb) || 75)),
-          safeSelection: item.safeSelection || 'Linha Conservadora',
-          safeOdd: Number(item.safeOdd) || 1.3,
-          safeProb: Math.min(98, Math.max(68, Number(item.safeProb) || 85)),
-          statsBullets: Array.isArray(item.statsBullets)
-            ? item.statsBullets
-            : ['Análise estatística concluída pela IA.'],
-          keyTags: Array.isArray(item.keyTags) ? item.keyTags : ['Calendário Verificado'],
-          aiVerdict: item.aiVerdict || 'Seleção fundamentada no calendário oficial.',
-          verifiedSource: item.verifiedSource || allSources[0] || 'espn.com'
-        }));
+        const normalized = parsed
+          .filter((item) => item && typeof item.match === 'string' && item.match.includes(' vs '))
+          .map((item, idx) => {
+            const rawDomain = String(item.verifiedSource || '')
+              .replace(/^https?:\/\//, '')
+              .replace(/^www\./, '')
+              .split('/')[0]
+              .trim();
+            const matchedDomain =
+              allowedDomains.find(
+                (d) => rawDomain && (d.includes(rawDomain) || rawDomain.includes(d))
+              ) ||
+              allowedDomains[0] ||
+              'google.com';
+
+            return {
+              id: item.id || `ai-gen-${Date.now()}-${idx}`,
+              sport: item.sport === 'Basquete' ? 'Basquete' : 'Futebol',
+              competition: item.competition || 'Competição Oficial',
+              time:
+                item.time ||
+                (item.sport === 'Basquete' ? `01:00 (Madrug. ${d2Short})` : `20:00 (${d1Short})`),
+              match: item.match.trim(),
+              marketCategory: ['Vencedor / DNB', 'Handicaps', 'Golos / Pontos', 'Cantos'].includes(
+                item.marketCategory
+              )
+                ? item.marketCategory
+                : 'Vencedor / DNB',
+              selection: item.selection || 'Vencedor',
+              odd: Number(item.odd) || 1.65,
+              modelProb: Math.min(95, Math.max(58, Number(item.modelProb) || 75)),
+              safeSelection: item.safeSelection || 'Linha Conservadora',
+              safeOdd: Number(item.safeOdd) || 1.3,
+              safeProb: Math.min(98, Math.max(68, Number(item.safeProb) || 85)),
+              statsBullets: Array.isArray(item.statsBullets)
+                ? item.statsBullets
+                : ['Análise estatística concluída pela IA.'],
+              keyTags: Array.isArray(item.keyTags) ? item.keyTags : ['Calendário Verificado'],
+              aiVerdict: item.aiVerdict || 'Seleção fundamentada no calendário oficial.',
+              verifiedSource: matchedDomain
+            };
+          });
+
+        if (normalized.length === 0) {
+          throw new Error('Nenhum confronto passou na validação estrita.');
+        }
 
         dailyCacheRef.current[targetDateISO] = normalized;
         setGames(normalized);
         setAiStatusMessage(
-          `${normalized.length} jogos reais confirmados • Futebol ${d1Short} & Basquete ${d1Short}/${d2Short}`
+          `${normalized.length} jogos confirmados • Futebol ${d1Short} & Basquete ${d1Short}/${d2Short}`
         );
       } else {
         throw new Error('Formato inesperado');
       }
     } catch (err) {
       const detail = err?.message ? ` (${err.message})` : '';
+      setGames([]);
       setAiError(
-        `Não foi possível atualizar o calendário em tempo real para ${d1Short}${detail}.`
+        `Não foi possível confirmar o calendário oficial em tempo real para ${d1Short}${detail}. Clica em "Atualizar IA" para repetir a pesquisa.`
       );
-      setAiStatusMessage(
-        `Jornada ${d1Short} (Futebol) • Noite ${d1Short} & Madrug. ${d2Short} (Basquete)`
-      );
+      setAiStatusMessage(`Sem jogos validados para ${d1Short}`);
     } finally {
       setIsGeneratingDaily(false);
     }
