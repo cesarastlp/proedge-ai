@@ -2546,32 +2546,35 @@ Responde APENAS com um objeto JSON válido:
           1. NAVEGAÇÃO SUPERIOR DE WEBSITE (TOP NAVBAR)
          ==================================================================== */}
       <header className="sticky top-0 z-40 bg-[#120f17]/75 backdrop-blur-xl border-b border-[#a855f7]/25 shadow-[0_8px_32px_rgba(18,15,23,0.55)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={(e) => scrollToSection('destaques-ia', e)}
-            className="flex items-center gap-3 group focus:outline-none cursor-pointer text-left"
+            className="flex items-center gap-3 shrink-0 group focus:outline-none cursor-pointer text-left"
           >
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center shadow-[0_0_26px_rgba(168,85,247,0.45)] transition-transform duration-300 group-hover:scale-105">
               <Cpu className="w-5 h-5 text-[#120f17] stroke-[2.5]" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-lg font-black tracking-tight text-[#f0e1ff]">
+                <span className="text-lg font-black tracking-tight text-[#f0e1ff] whitespace-nowrap">
                   ProEdge{' '}
                   <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#c084fc] via-[#a855f7] to-[#f0e1ff]">
                     AI
                   </span>
                 </span>
               </div>
-              <span className="text-[10px] font-semibold uppercase tracking-widest text-[#d8c7eb]/70 hidden sm:block">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-[#d8c7eb]/70 hidden sm:block whitespace-nowrap">
                 Sports Intelligence Portal
               </span>
             </div>
           </button>
 
-          {/* Links de Navegação das Secções com Transição Liquid */}
-          <nav className="hidden md:flex items-center gap-1 bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 px-2 py-1.5 rounded-2xl">
+          {/* Links de Navegação das Secções com Transição Liquid e Aba Ativa em 3D */}
+          <nav
+            style={{ perspective: '900px' }}
+            className="hidden md:flex items-center gap-1.5 bg-[#2b1650]/45 backdrop-blur-md border border-[#a855f7]/25 px-2 py-1.5 rounded-2xl overflow-visible shrink-0"
+          >
             {[
               { id: 'destaques-ia', label: 'Destaques IA' },
               { id: 'futebol', label: `⚽ Futebol (${footballGames.length})` },
@@ -2585,10 +2588,10 @@ Responde APENAS com um objeto JSON válido:
                   key={nav.id}
                   onClick={(e) => scrollToSection(nav.id, e)}
                   shimmer={isActive}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 transition-all duration-300 ${
                     isActive
-                      ? 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] shadow-[0_0_20px_rgba(168,85,247,0.45)]'
-                      : 'text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20'
+                      ? 'z-20 -translate-y-1.5 scale-[1.06] [transform:perspective(700px)_translate3d(0,-5px,24px)_rotateX(6deg)_scale(1.06)] bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] ring-2 ring-[#f0e1ff]/80 shadow-[0_14px_28px_rgba(168,85,247,0.6),0_4px_10px_rgba(18,15,23,0.9)]'
+                      : 'z-10 translate-y-0 scale-100 text-[#d8c7eb]/80 hover:text-[#f0e1ff] hover:bg-[#a855f7]/20 hover:-translate-y-0.5'
                   }`}
                 >
                   {nav.label}
@@ -2598,10 +2601,10 @@ Responde APENAS com um objeto JSON válido:
           </nav>
 
           {/* Estado Gemini & Acesso Rápido ao Boletim */}
-          <div className="flex items-center gap-2.5">
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/55 backdrop-blur-md border border-[#a855f7]/30 text-[11px] font-semibold text-[#e9d8ff]">
-              <span className="w-2 h-2 rounded-full bg-[#c084fc] animate-ping" />
-              <span>{aiStatusMessage}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/55 backdrop-blur-md border border-[#a855f7]/30 text-[11px] font-semibold text-[#e9d8ff] whitespace-nowrap shrink-0">
+              <span className="w-2 h-2 rounded-full bg-[#c084fc] animate-ping shrink-0" />
+              <span className="whitespace-nowrap">{aiStatusMessage}</span>
             </div>
 
             <ReactBitsButton
@@ -2615,9 +2618,9 @@ Responde APENAS com um objeto JSON válido:
                   el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
-              className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/65 hover:bg-[#2b1650]/90 backdrop-blur-md border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff]"
+              className="px-3.5 py-2 rounded-2xl bg-[#2b1650]/65 hover:bg-[#2b1650]/90 backdrop-blur-md border border-[#a855f7]/35 text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
             >
-              <Layers className="w-4 h-4 text-[#c084fc]" />
+              <Layers className="w-4 h-4 text-[#c084fc] shrink-0" />
               <span>Boletim</span>
               <span className="px-2 py-0.5 text-[11px] font-black rounded-full bg-gradient-to-r from-[#a855f7] to-[#f0e1ff] text-[#120f17]">
                 {slip.length}
@@ -2627,16 +2630,19 @@ Responde APENAS com um objeto JSON válido:
             <ReactBitsButton
               onClick={handleLogout}
               title={`Terminar sessão (${authUser})`}
-              className="px-3 py-2 rounded-2xl bg-[#2b1650]/55 hover:bg-rose-500/20 backdrop-blur-md border border-[#a855f7]/30 hover:border-rose-400/45 text-xs font-bold text-[#d8c7eb] hover:text-rose-200"
+              className="px-3 py-2 rounded-2xl bg-[#2b1650]/55 hover:bg-rose-500/20 backdrop-blur-md border border-[#a855f7]/30 hover:border-rose-400/45 text-xs font-bold text-[#d8c7eb] hover:text-rose-200 whitespace-nowrap shrink-0"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Sair</span>
             </ReactBitsButton>
           </div>
         </div>
 
         {/* Barra de Navegação Mobile / Tablet para alternar secções */}
-        <div className="md:hidden border-t border-[#a855f7]/20 px-4 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        <div
+          style={{ perspective: '700px' }}
+          className="md:hidden border-t border-[#a855f7]/20 px-4 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
+        >
           {[
             { id: 'destaques-ia', label: 'Destaques' },
             { id: 'futebol', label: `⚽ Futebol (${footballGames.length})` },
@@ -2650,9 +2656,9 @@ Responde APENAS com um objeto JSON válido:
                 key={nav.id}
                 type="button"
                 onClick={(e) => scrollToSection(nav.id, e)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold shrink-0 cursor-pointer transition-all ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-all duration-300 ${
                   isActive
-                    ? 'bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17]'
+                    ? 'z-20 [transform:perspective(600px)_translate3d(0,-3px,16px)_rotateX(5deg)_scale(1.05)] bg-gradient-to-r from-[#a855f7] via-[#c084fc] to-[#f0e1ff] text-[#120f17] ring-2 ring-[#f0e1ff]/75 shadow-[0_10px_22px_rgba(168,85,247,0.55)]'
                     : 'bg-[#2b1650]/50 text-[#d8c7eb]/80 border border-[#a855f7]/25'
                 }`}
               >
