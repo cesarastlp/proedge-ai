@@ -744,6 +744,24 @@ function AnimatedSegmentedPill({ options, value, onChange }) {
 // UTILITÁRIOS DE DATA & JORNADA NOTURNA (WET)
 // ============================================================================
 
+function getTodayISOLisbon() {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Europe/Lisbon',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback abaixo
+  }
+  return new Date().toISOString().slice(0, 10);
+}
+
 function getNextDateISO(dateISO) {
   if (!dateISO) return '';
   const [y, m, d] = dateISO.split('-').map(Number);
@@ -1010,9 +1028,11 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
+  const todayISO = useMemo(() => getTodayISOLisbon(), []);
   const [games, setGames] = useState(INITIAL_AI_GAMES);
-  const [selectedDate, setSelectedDate] = useState('2026-12-10');
+  const [selectedDate, setSelectedDate] = useState(() => getTodayISOLisbon());
   const dailyCacheRef = useRef({});
+  const initialAutoLoadRef = useRef(false);
   const [sportFilter, setSportFilter] = useState('Todos');
   const [marketFilter, setMarketFilter] = useState('Todos');
   const [expandedCards, setExpandedCards] = useState({});
@@ -1029,9 +1049,11 @@ export default function App() {
   const [isGeneratingDaily, setIsGeneratingDaily] = useState(false);
   const [isAnalyzingSingle, setIsAnalyzingSingle] = useState(false);
   const [isAuditingSlip, setIsAuditingSlip] = useState(false);
-  const [aiStatusMessage, setAiStatusMessage] = useState(
-    'Jornada 10/12 (Futebol) • Noite 10/12 & Madrugada 11/12 (Basquete)'
-  );
+  const [aiStatusMessage, setAiStatusMessage] = useState(() => {
+    const t = getTodayISOLisbon();
+    const n = getNextDateISO(t);
+    return `Jornada ${formatDatePT(t)} (Futebol) • Noite ${formatDatePT(t)} & Madrugada ${formatDatePT(n)} (Basquete)`;
+  });
   const [aiError, setAiError] = useState('');
   const [slipAuditResult, setSlipAuditResult] = useState(null);
 
@@ -1090,10 +1112,13 @@ export default function App() {
   const selectedDayShort = useMemo(() => formatDatePT(selectedDate), [selectedDate]);
   const nextDayShort = useMemo(() => formatDatePT(nextDateISO), [nextDateISO]);
 
-  // Gerar datas rápidas (Hoje 10/12, Amanhã 11/12, +2 dias)
+  // Gerar datas rápidas dinamicamente a partir de HOJE (Hoje, Amanhã, +2 dias, +3 dias)
   const quickDateOptions = useMemo(() => {
-    const baseDates = ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'];
-    return baseDates.map((iso, idx) => ({
+    const d0 = todayISO;
+    const d1 = getNextDateISO(d0);
+    const d2 = getNextDateISO(d1);
+    const d3 = getNextDateISO(d2);
+    return [d0, d1, d2, d3].map((iso, idx) => ({
       id: iso,
       label:
         idx === 0
@@ -1102,7 +1127,7 @@ export default function App() {
           ? `Amanhã • ${formatDatePT(iso)}`
           : formatDatePT(iso)
     }));
-  }, []);
+  }, [todayISO]);
 
   // Keyframes React Bits (Ripple, Shimmer Sweep, Stagger Reveal & Glow Pulse)
   useEffect(() => {
@@ -1402,6 +1427,13 @@ Responde APENAS com o array JSON:
     setSelectedDate(newDateISO);
     handleGenerateDailyAIPicks(newDateISO);
   };
+
+  // Carrega automaticamente a jornada real de hoje assim que o utilizador entra no painel
+  useEffect(() => {
+    if (!authUser || initialAutoLoadRef.current) return;
+    initialAutoLoadRef.current = true;
+    handleGenerateDailyAIPicks(todayISO);
+  }, [authUser, todayISO]);
 
   // Analisar jogo específico pedido pelo utilizador
   const handleAnalyzeCustomMatch = async (e) => {
