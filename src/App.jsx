@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  TrendingUp,
   ShieldCheck,
   AlertTriangle,
   Plus,
@@ -17,9 +16,6 @@ import {
   ArrowRightLeft,
   Cpu,
   ChevronDown,
-  Zap,
-  Target,
-  Activity,
   BarChart2,
   ArrowUpRight,
   Compass,
@@ -487,21 +483,6 @@ uniform vec2 uImageScale;
 uniform sampler2D uWarp;
 uniform int uSim;
 
-const float PI = 3.14159265;
-
-float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float soft(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-
 vec2 carried(vec2 uv) {
   vec2 shift = texture(uWarp, vec2(uv.x, 1.0 - uv.y)).xy;
   float size = max(length(shift), 1e-5);
@@ -834,7 +815,7 @@ function ShaderTransitionOverlay({
 }
 
 // ============================================================================
-// REACT BITS INSPIRED INTERACTION COMPONENTS (Spring Click, Ripple, Spotlight, Dock)
+// REACT BITS INSPIRED INTERACTION COMPONENTS (Spring Click, Ripple, Spotlight)
 // ============================================================================
 
 const ETHER_VERTEX = `#version 300 es
@@ -1304,11 +1285,11 @@ function ReactBitsButton({
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
       style={{
-        transform: isPressed && !disabled ? 'scale(0.955)' : undefined,
+        transform: isPressed && !disabled ? 'translateY(1px)' : undefined,
         transition:
-          'transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 220ms ease, border-color 220ms ease, box-shadow 260ms ease'
+          'background-color 220ms ease, border-color 220ms ease, box-shadow 260ms ease'
       }}
-      className={`group relative inline-flex items-center justify-center gap-1.5 overflow-hidden select-none will-change-transform cursor-pointer ${className}`}
+      className={`group relative inline-flex items-center justify-center gap-1.5 overflow-hidden select-none cursor-pointer ${className}`}
     >
       {shimmer && !disabled && (
         <span
@@ -1377,14 +1358,14 @@ function SpotlightCard({
       onMouseDown={handleMouseDown}
       style={{
         transform: clickedPulse
-          ? 'scale(0.985)'
+          ? 'translateY(-2px)'
           : spot.active
-          ? 'translateY(-4px) scale(1.006)'
-          : 'translateY(0px) scale(1)',
+          ? 'translateY(-4px)'
+          : 'translateY(0px)',
         transition:
-          'transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1), border-color 260ms ease, box-shadow 300ms ease'
+          'transform 280ms cubic-bezier(0.22, 1, 0.36, 1), border-color 260ms ease, box-shadow 300ms ease'
       }}
-      className={`relative overflow-hidden rounded-3xl will-change-transform ${className}`}
+      className={`relative overflow-hidden rounded-3xl ${className}`}
     >
       <div
         aria-hidden="true"
@@ -1694,7 +1675,6 @@ export default function App() {
   const dailyCacheRef = useRef({});
   const initialAutoLoadRef = useRef(false);
 
-  // Secção ativa do portal (alternada com transição Shader Liquid Roxa)
   const [activeSection, setActiveSection] = useState('destaques-ia');
   const transitionControllerRef = useRef(null);
   const pageContentRef = useRef(null);
@@ -1703,12 +1683,11 @@ export default function App() {
   const [expandedCards, setExpandedCards] = useState({});
   const [editingGameId, setEditingGameId] = useState(null);
   const [editDraft, setEditDraft] = useState({ selection: '', odd: '' });
-  // Boletim inicia sempre vazio para o utilizador escolher as próprias seleções
+  // Boletim inicia sempre vazio ao entrar no site
   const [slip, setSlip] = useState([]);
   const [stake, setStake] = useState(20);
   const [mobileSlipOpen, setMobileSlipOpen] = useState(false);
 
-  // Estados de IA e Pesquisa
   const [isGeneratingDaily, setIsGeneratingDaily] = useState(false);
   const [isAnalyzingSingle, setIsAnalyzingSingle] = useState(false);
   const [isAuditingSlip, setIsAuditingSlip] = useState(false);
@@ -1720,7 +1699,6 @@ export default function App() {
   const [aiError, setAiError] = useState('');
   const [slipAuditResult, setSlipAuditResult] = useState(null);
 
-  // Estados do Formulário Sob Pedido
   const [matchQuery, setMatchQuery] = useState('');
   const [matchContext, setMatchContext] = useState('');
 
@@ -1775,7 +1753,6 @@ export default function App() {
   const selectedDayShort = useMemo(() => formatDatePT(selectedDate), [selectedDate]);
   const nextDayShort = useMemo(() => formatDatePT(nextDateISO), [nextDateISO]);
 
-  // Gerar datas rápidas dinamicamente a partir de HOJE (Hoje, Amanhã, +2 dias, +3 dias)
   const quickDateOptions = useMemo(() => {
     const d0 = todayISO;
     const d1 = getNextDateISO(d0);
@@ -1792,7 +1769,6 @@ export default function App() {
     }));
   }, [todayISO]);
 
-  // Keyframes React Bits (Ripple, Shimmer Sweep, Stagger Reveal)
   useEffect(() => {
     const styleId = 'reactbits-website-keyframes';
     if (document.getElementById(styleId)) return;
@@ -1831,15 +1807,15 @@ export default function App() {
       @keyframes rbCardStagger {
         0% {
           opacity: 0;
-          transform: translateY(16px) scale(0.975);
+          transform: translateY(14px);
         }
         100% {
           opacity: 1;
-          transform: translateY(0) scale(1);
+          transform: translateY(0);
         }
       }
       .rb-stagger-item {
-        animation: rbCardStagger 440ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
+        animation: rbCardStagger 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
     `;
     document.head.appendChild(styleEl);
@@ -1917,7 +1893,6 @@ export default function App() {
     }
   };
 
-  // Chamada resiliente à API Gemini através do endpoint serverless /api/gemini na Vercel
   const callGeminiAPI = async (payload, retries = 1) => {
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
@@ -1972,7 +1947,6 @@ export default function App() {
     throw new Error('Falha na ligação à IA');
   };
 
-  // Gerar sugestões do dia com Gemini + Google Search (verificação factual em 2 passos + cache)
   const handleGenerateDailyAIPicks = async (targetDateISO = selectedDate, forceRefresh = false) => {
     const targetNextISO = getNextDateISO(targetDateISO);
     const d1Short = formatDatePT(targetDateISO);
@@ -2113,21 +2087,18 @@ Responde APENAS com o array JSON:
     }
   };
 
-  // Trocar data e disparar atualização inteligente
   const handleSelectDate = (newDateISO) => {
     if (!newDateISO || newDateISO === selectedDate) return;
     setSelectedDate(newDateISO);
     handleGenerateDailyAIPicks(newDateISO);
   };
 
-  // Carrega automaticamente a jornada real de hoje assim que o utilizador entra no painel
   useEffect(() => {
     if (!authUser || initialAutoLoadRef.current) return;
     initialAutoLoadRef.current = true;
     handleGenerateDailyAIPicks(todayISO);
   }, [authUser, todayISO]);
 
-  // Analisar jogo específico pedido pelo utilizador
   const handleAnalyzeCustomMatch = async (e) => {
     e.preventDefault();
     if (!matchQuery.trim()) return;
@@ -2216,7 +2187,6 @@ Devolve APENAS um objeto JSON válido com a estrutura:
     }
   };
 
-  // Operações no boletim
   const toggleSlipItem = (game, useSafe = false) => {
     setSlipAuditResult(null);
     setSlip((prev) => {
@@ -2267,7 +2237,6 @@ Devolve APENAS um objeto JSON válido com a estrutura:
     setEditingGameId(null);
   };
 
-  // Análise de risco e métricas da múltipla
   const slipAnalytics = useMemo(() => {
     if (slip.length === 0) {
       return {
@@ -2338,7 +2307,6 @@ Devolve APENAS um objeto JSON válido com a estrutura:
     };
   }, [slip, stake]);
 
-  // Auditar boletim com Gemini IA
   const handleAuditSlipWithAI = async () => {
     if (slip.length === 0) return;
     setIsAuditingSlip(true);
@@ -2533,12 +2501,12 @@ Responde APENAS com um objeto JSON válido:
       {/* ====================================================================
           1. NAVEGAÇÃO SUPERIOR DE WEBSITE (TOP NAVBAR 3D NÍTIDA)
          ==================================================================== */}
-      <header className="sticky top-0 z-40 bg-[#120f17]/95 border-b border-[#c084fc]/30 shadow-[0_12px_36px_rgba(18,15,23,0.85)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-40 bg-[#120f17] border-b border-[#c084fc]/35 shadow-[0_12px_36px_rgba(18,15,23,0.9)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 min-w-0">
           <button
             type="button"
             onClick={(e) => scrollToSection('destaques-ia', e)}
-            className="flex items-center gap-3 shrink-0 group focus:outline-none cursor-pointer text-left"
+            className="flex items-center gap-2.5 shrink-0 group focus:outline-none cursor-pointer text-left"
           >
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#a855f7] via-[#c084fc] to-[#f0e1ff] flex items-center justify-center border border-[#f0e1ff]/60 shadow-[0_6px_20px_rgba(168,85,247,0.5)] transition-transform duration-300 group-hover:scale-105">
               <Cpu className="w-5 h-5 text-[#120f17] stroke-[2.5]" />
@@ -2558,10 +2526,10 @@ Responde APENAS com um objeto JSON válido:
             </div>
           </button>
 
-          {/* Dock / Trilho 3D de Navegação das Secções */}
+          {/* Trilho 3D de Navegação das Secções (sem escala distorcida na fonte) */}
           <nav
             style={{ perspective: '1000px' }}
-            className="hidden md:flex items-center gap-2 bg-gradient-to-b from-[#2b1650]/95 to-[#190d2e]/95 border border-[#c084fc]/35 px-2.5 py-1.5 rounded-2xl shadow-[inset_0_1px_0_rgba(240,225,255,0.18),0_10px_26px_rgba(10,6,18,0.8)] overflow-visible shrink-0"
+            className="hidden lg:flex items-center gap-1.5 bg-gradient-to-b from-[#2b1650] to-[#190d2e] border border-[#c084fc]/35 px-2 py-1.5 rounded-2xl shadow-[inset_0_1px_0_rgba(240,225,255,0.18),0_10px_26px_rgba(10,6,18,0.85)] overflow-visible shrink-0"
           >
             {[
               { id: 'destaques-ia', label: 'Destaques IA' },
@@ -2576,10 +2544,10 @@ Responde APENAS com um objeto JSON válido:
                   key={nav.id}
                   onClick={(e) => scrollToSection(nav.id, e)}
                   shimmer={isActive}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-black tracking-tight whitespace-nowrap shrink-0 transition-all duration-300 ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black tracking-tight whitespace-nowrap shrink-0 transition-all duration-300 ${
                     isActive
-                      ? 'z-30 [transform:perspective(800px)_translate3d(0,-6px,28px)_rotateX(8deg)_scale(1.07)] bg-gradient-to-b from-[#f0e1ff] via-[#c084fc] to-[#9333ea] text-[#120f17] border border-[#f0e1ff] ring-2 ring-[#a855f7]/80 shadow-[0_16px_30px_rgba(168,85,247,0.65),0_4px_0_#4c1d95]'
-                      : 'z-10 [transform:perspective(800px)_translate3d(0,0,0)] bg-[#160b29]/80 text-[#e9d8ff]/85 border border-[#a855f7]/20 hover:text-[#f0e1ff] hover:border-[#c084fc]/50 hover:bg-[#2b1650] hover:-translate-y-0.5 shadow-[inset_0_1px_0_rgba(240,225,255,0.08)]'
+                      ? 'z-30 [transform:perspective(800px)_translate3d(0,-5px,24px)_rotateX(6deg)] bg-gradient-to-b from-[#f0e1ff] via-[#c084fc] to-[#9333ea] text-[#120f17] border border-[#f0e1ff] ring-2 ring-[#a855f7]/80 shadow-[0_14px_28px_rgba(168,85,247,0.65),0_4px_0_#4c1d95]'
+                      : 'z-10 [transform:perspective(800px)_translate3d(0,0,0)] bg-[#160b29] text-[#e9d8ff]/85 border border-[#a855f7]/25 hover:text-[#f0e1ff] hover:border-[#c084fc]/50 hover:bg-[#2b1650] hover:-translate-y-0.5 shadow-[inset_0_1px_0_rgba(240,225,255,0.08)]'
                   }`}
                 >
                   {nav.label}
@@ -2588,11 +2556,14 @@ Responde APENAS com um objeto JSON válido:
             })}
           </nav>
 
-          {/* Estado Gemini & Acesso Rápido ao Boletim */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650]/90 border border-[#c084fc]/35 shadow-[inset_0_1px_0_rgba(240,225,255,0.14)] text-[11px] font-bold text-[#f0e1ff] whitespace-nowrap shrink-0">
+          {/* Estado Gemini, Boletim & Botão Sair Enquadrados */}
+          <div className="flex items-center gap-2 shrink-0 min-w-0">
+            <div
+              title={aiStatusMessage}
+              className="hidden xl:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#2b1650] border border-[#c084fc]/35 shadow-[inset_0_1px_0_rgba(240,225,255,0.14)] text-[11px] font-bold text-[#f0e1ff] max-w-[180px] min-w-0"
+            >
               <span className="w-2 h-2 rounded-full bg-[#c084fc] animate-ping shrink-0" />
-              <span className="whitespace-nowrap">{aiStatusMessage}</span>
+              <span className="truncate">{aiStatusMessage}</span>
             </div>
 
             <ReactBitsButton
@@ -2606,7 +2577,7 @@ Responde APENAS com um objeto JSON válido:
                   el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
               }}
-              className="px-3.5 py-2 rounded-2xl bg-gradient-to-b from-[#2b1650] to-[#170b2b] hover:from-[#3b1e6e] hover:to-[#22103f] border border-[#c084fc]/40 shadow-[inset_0_1px_0_rgba(240,225,255,0.15),0_6px_16px_rgba(10,6,18,0.75)] text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
+              className="px-3 py-2 rounded-2xl bg-gradient-to-b from-[#2b1650] to-[#170b2b] hover:from-[#3b1e6e] hover:to-[#22103f] border border-[#c084fc]/40 shadow-[inset_0_1px_0_rgba(240,225,255,0.15),0_6px_16px_rgba(10,6,18,0.75)] text-xs font-extrabold text-[#f0e1ff] whitespace-nowrap shrink-0"
             >
               <Layers className="w-4 h-4 text-[#c084fc] shrink-0" />
               <span>Boletim</span>
@@ -2618,10 +2589,10 @@ Responde APENAS com um objeto JSON válido:
             <ReactBitsButton
               onClick={handleLogout}
               title={`Terminar sessão (${authUser})`}
-              className="px-3 py-2 rounded-2xl bg-[#2b1650]/90 hover:bg-rose-500/25 border border-[#a855f7]/35 hover:border-rose-400/50 text-xs font-bold text-[#d8c7eb] hover:text-rose-200 whitespace-nowrap shrink-0"
+              className="px-3 py-2 rounded-2xl bg-[#2b1650] hover:bg-rose-500/25 border border-[#c084fc]/45 hover:border-rose-400/50 text-xs font-extrabold text-[#f0e1ff] hover:text-rose-200 whitespace-nowrap shrink-0"
             >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Sair</span>
+              <LogOut className="w-3.5 h-3.5 text-[#c084fc] shrink-0" />
+              <span>Sair</span>
             </ReactBitsButton>
           </div>
         </div>
@@ -2629,7 +2600,7 @@ Responde APENAS com um objeto JSON válido:
         {/* Barra de Navegação Mobile / Tablet 3D Nítida */}
         <div
           style={{ perspective: '800px' }}
-          className="md:hidden border-t border-[#c084fc]/25 bg-[#120f17]/95 px-4 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
+          className="lg:hidden border-t border-[#c084fc]/25 bg-[#120f17] px-4 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar"
         >
           {[
             { id: 'destaques-ia', label: 'Destaques' },
@@ -2646,7 +2617,7 @@ Responde APENAS com um objeto JSON válido:
                 onClick={(e) => scrollToSection(nav.id, e)}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-black whitespace-nowrap shrink-0 cursor-pointer transition-all duration-300 ${
                   isActive
-                    ? 'z-30 [transform:perspective(700px)_translate3d(0,-4px,20px)_rotateX(7deg)_scale(1.06)] bg-gradient-to-b from-[#f0e1ff] via-[#c084fc] to-[#9333ea] text-[#120f17] border border-[#f0e1ff] ring-2 ring-[#a855f7]/75 shadow-[0_12px_24px_rgba(168,85,247,0.6),0_3px_0_#4c1d95]'
+                    ? 'z-30 [transform:perspective(700px)_translate3d(0,-3px,16px)_rotateX(5deg)] bg-gradient-to-b from-[#f0e1ff] via-[#c084fc] to-[#9333ea] text-[#120f17] border border-[#f0e1ff] ring-2 ring-[#a855f7]/75 shadow-[0_10px_22px_rgba(168,85,247,0.6),0_3px_0_#4c1d95]'
                     : 'bg-[#2b1650]/85 text-[#e9d8ff]/85 border border-[#a855f7]/30'
                 }`}
               >
